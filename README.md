@@ -28,14 +28,13 @@ The normal launcher opens Windows Terminal when available and falls back to Wind
 
 ### Download the ZIP with PowerShell
 
-This example downloads VSO7 1.2.6 to the current directory and extracts it into `VSO7-download`. Run `START VSO7.bat` from the `VSO7` folder inside it.
+Paste this single line into PowerShell from the folder where you want to extract VSO7. It downloads the ZIP to the temporary folder, extracts it into `.\VSO7`, and removes the temporary ZIP.
 
 ```powershell
-$zip = '.\VSO7-1.2.6.zip'
-$url = 'https://github.com/saturnus25/VSO/releases/download/v1.2.6/VSO7-1.2.6.zip'
-Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing -ErrorAction Stop
-Expand-Archive -LiteralPath $zip -DestinationPath '.\VSO7-download'
+$zip = "$env:TEMP\VSO7-1.2.6.zip"; Invoke-WebRequest -Uri 'https://github.com/saturnus25/VSO/releases/download/v1.2.6/VSO7-1.2.6.zip' -OutFile $zip -UseBasicParsing -ErrorAction Stop; Expand-Archive -LiteralPath $zip -DestinationPath '.\VSO7' -Force -ErrorAction Stop; Remove-Item -LiteralPath $zip
 ```
+
+Open the extracted `VSO7` folder inside that directory and run `START VSO7.bat`.
 
 ### Install with PowerShell
 
