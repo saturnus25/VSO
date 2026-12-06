@@ -38,7 +38,7 @@ Install-PSResource VSO
 Install-VSO
 ```
 
-With PowerShellGet on Windows PowerShell 5.1, use `Install-Module VSO` followed by `Install-VSO`. VSO7 1.2.4 requires version 1.0.3 or later of the module. If you already have the module, update it with `Update-PSResource VSO` or `Update-Module VSO` before running `Update-VSO`. The installer supports custom paths and per-user or all-user installs. Installation and Windows optimization are separate steps.
+With PowerShellGet on Windows PowerShell 5.1, use `Install-Module VSO` followed by `Install-VSO`. VSO7 1.2.5 requires version 1.0.3 or later of the module. If you already have the module, update it with `Update-PSResource VSO` or `Update-Module VSO` before running `Update-VSO`. The installer supports custom paths and per-user or all-user installs. Installation and Windows optimization are separate steps.
 
 <details>
 <summary><strong>PowerShell lifecycle commands</strong></summary>
@@ -63,7 +63,7 @@ Reset-VSO -WhatIf
 You can download and extract VSO7 directly from GitHub Releases using a single PowerShell command, without installing the VSO module.
 
 ```powershell
-$zip="$env:TEMP\VSO7-1.2.4.zip"; Invoke-WebRequest "https://github.com/saturnus25/VSO/releases/latest/download/VSO7-1.2.4.zip" -OutFile $zip -ErrorAction Stop; Expand-Archive $zip -DestinationPath ".\VSO7" -Force; Remove-Item $zip
+$zip="$env:TEMP\VSO7-1.2.5.zip"; Invoke-WebRequest "https://github.com/saturnus25/VSO/releases/latest/download/VSO7-1.2.5.zip" -OutFile $zip -ErrorAction Stop; Expand-Archive $zip -DestinationPath ".\VSO7" -Force; Remove-Item $zip
 ```
 
 This command downloads VSO7, extracts the archive into a `VSO7` folder in your current directory, and removes the temporary ZIP file.
@@ -84,7 +84,7 @@ Use the batch launcher from the extracted folder so it can check the source file
 Download the matching `.sha256` file next to the ZIP under [release assets](https://github.com/saturnus25/VSO/releases/latest). Compare its value with the result of `Get-FileHash`, using the name of the archive you downloaded.
 
 ```powershell
-Get-FileHash -LiteralPath '.\VSO7-1.2.4.zip' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\VSO7-1.2.5.zip' -Algorithm SHA256
 ```
 
 The extracted release also includes `SHA256SUMS.txt` for the packaged files.
@@ -121,6 +121,21 @@ If a Game Mode change is already owned by native Recovery, VSO7 preserves the ex
 Pending-restart checks identify the Windows signal that triggered them. An empty file-rename queue does not count as a pending restart.
 
 </details>
+
+## Windows build compatibility
+
+In Extreme mode, VSO7 displays a compatibility warning before applying **High** or **Very Dangerous** tweaks if Windows is newer than the last validated build (26200) or VSO7 cannot identify the build. If you decline the warning, VSO7 cancels that attempt.
+
+- **From the VSO7 menu** — Accept the warning when applying the selection. VSO7 remembers your approval for that build until you close the app. Each operation still asks for its usual risk confirmation.
+- **From the command line** — Run the following from the extracted `VSO7` folder to skip the build confirmation with `--force`.
+
+```powershell
+powershell.exe -NoProfile -File .\VSO7.ps1 -DirectAction Extreme --force
+```
+
+When calling the script directly from a PowerShell session, use `.\VSO7.ps1 -DirectAction Extreme -Force`.
+
+Both options keep each tweak's preflight checks, pending-restart checks, restore-point requirements, and Recovery safeguards in effect. VSO7 can still refuse a tweak if a required component is missing or a safety check fails. The log records each tweak that reaches execution on an unvalidated build.
 
 ## Documentation and support
 

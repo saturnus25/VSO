@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-VSO7 - Vico Safe Optimizer 1.2.4
+VSO7 - Vico Safe Optimizer 1.2.5
 ======================================
 Optimizador modular para Windows 10/11 centrado en cambios medibles, explicitos
 y reversibles. Incluye medicion A/B, VSO Score y sesiones Gaming temporales.
@@ -55,7 +55,8 @@ param(
     [string]$VSOProbeArtifactRoot,
     [string]$VSOProbeOwnerToken,
     [switch]$ClassicConsole,
-    [ValidatePattern('^$|^Global\\VicoreDevelopment\.VSO7\.Probe\.[A-Fa-f0-9]{32}$')][string]$VSOProbeMutexName
+    [ValidatePattern('^$|^Global\\VicoreDevelopment\.VSO7\.Probe\.[A-Fa-f0-9]{32}$')][string]$VSOProbeMutexName,
+    [Alias('-force')][switch]$Force
 )
 
 # R73 probe transport contract. Diagnostic identity is carried only by explicit parameters.
@@ -317,7 +318,7 @@ try{
                 if(-not$info.FileName.StartsWith($apps.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){
                     throw 'Windows Terminal is outside the protected WindowsApps directory.'
                 }
-                $info.Arguments='-w new new-tab --title "VSO7 1.2.4" '
+                $info.Arguments='-w new new-tab --title "VSO7 1.2.5" '
                 $info.UseShellExecute=$false
                 $info.CreateNoWindow=$true
                 $info.RedirectStandardInput=$true
@@ -430,6 +431,7 @@ function Start-VSOTrustedMemoryHostBootstrap {
         [ValidateSet('None','Core','GUI','GUIButton','GUILanguage','GUILayout','GUIPipelineStop','GUILoggingFailure','GUIStopTranscriptFailure','GUI_FULL_STARTUP','GUI_NO_TRANSCRIPT','GUI_WELCOME_FULL_STARTUP','GUI_NAVIGATION_MATRIX','GUI_TASKBAR','GUI_PERFORMANCE','GUI_CALLBACKS')][string]$StartupProbe='None',
         [switch]$InternalHandoff,
         [switch]$ClassicConsole,
+        [switch]$AllowUnvalidatedBuild,
         [string]$ProbeArtifactRoot,
         [string]$ProbeOwnerToken,
         [ValidatePattern('^$|^Global\\VicoreDevelopment\.VSO7\.Probe\.[A-Fa-f0-9]{32}$')][string]$ProbeMutexName,
@@ -504,6 +506,7 @@ function Start-VSOTrustedMemoryHostBootstrap {
         try{$launcherStartTicks=$current.StartTime.ToUniversalTime().Ticks}finally{$current.Dispose()}
     }
     $classicLiteral=if($ClassicConsole){'$true'}else{'$false'}
+    $allowUnvalidatedLiteral=if($AllowUnvalidatedBuild){'$true'}else{'$false'}
 
     # El proceso elevado NO ejecuta el .ps1 mutable con -File. Primero lee el staging como
     # datos, comprueba el SHA-256 del texto que este proceso ya habia cargado y solo entonces
@@ -521,6 +524,7 @@ try{
   try{[IO.File]::Delete(`$stage)}catch{}
   `$invoke=@{VSOTrustedHost=`$true;VSOTrustedMemoryHost=`$true;VSOOriginalSourcePath=`$source;VSOExpectedSourceSha256=`$expected;VSOExpectedUserSid=`$sid;DirectAction=`$action;StartupProbe=`$probe}
   if($classicLiteral){`$invoke.ClassicConsole=`$true}
+  if($allowUnvalidatedLiteral){`$invoke.Force=`$true}
   if($handoffLiteral){`$invoke.VSOInternalHandoff=`$true};if($skipLiteral){`$invoke.SkipOrganize=`$true};if(-not[string]::IsNullOrWhiteSpace(`$cleanup)){`$invoke.CleanupSource=`$cleanup};if(-not[string]::IsNullOrWhiteSpace(`$restore)){`$invoke.RestoreFromBundle=`$restore};if(-not[string]::IsNullOrWhiteSpace(`$lang)){`$invoke.Language=`$lang};if(-not[string]::IsNullOrWhiteSpace(`$probeRoot)){`$invoke.VSOProbeArtifactRoot=`$probeRoot};if(-not[string]::IsNullOrWhiteSpace(`$probeToken)){`$invoke.VSOProbeOwnerToken=`$probeToken};if(-not[string]::IsNullOrWhiteSpace(`$probeMutex)){`$invoke.VSOProbeMutexName=`$probeMutex}
   if(`$probe-like'GUI*'-and-not[string]::IsNullOrWhiteSpace(`$probeRoot)-and`$probeToken-match'^[A-Fa-f0-9]{32}$'){try{[IO.File]::AppendAllText((Join-Path `$probeRoot ('VSO7_R80_BOOTSTRAP_{0}.log'-f`$probeToken)),('['+(Get-Date).ToString('o')+'] PID='+`$PID+' Stage=BEFORE_INVOKE')+[Environment]::NewLine,(New-Object Text.UTF8Encoding(`$false)))}catch{}}
   `$LASTEXITCODE=0
@@ -771,7 +775,7 @@ function Initialize-VSOTrustedHostBootstrap {
         # visible durante toda la sesión y permite mostrar cualquier error del hijo; en GUI el host
         # WPF final usa una consola minimizada, no un proceso Hidden, siguiendo el patrón de host de Win11Debloat.
         # El relevo interno de organización sigue siendo no bloqueante y libera el mutex por separado.
-        $childExit=[int](Start-VSOTrustedMemoryHostBootstrap -PowerShellExe $powerShellExe -LoadedScriptText ([string]$script:BootstrapLoadedScriptContents) -OriginalSourcePath $sourceFull -ExpectedUserSid $sourceUserSid -ClassicConsole:$ClassicConsole -Elevate:(-not$isAdmin) -SkipOrganize:$SkipOrganize -CleanupSource ([string]$CleanupSource) -RestoreFromBundle ([string]$RestoreFromBundle) -Language ([string]$Language) -DirectAction ([string]$DirectAction) -StartupProbe ([string]$StartupProbe) -ProbeArtifactRoot ([string]$VSOProbeArtifactRoot) -ProbeOwnerToken ([string]$VSOProbeOwnerToken) -ProbeMutexName ([string]$VSOProbeMutexName) -Wait)
+        $childExit=[int](Start-VSOTrustedMemoryHostBootstrap -PowerShellExe $powerShellExe -LoadedScriptText ([string]$script:BootstrapLoadedScriptContents) -OriginalSourcePath $sourceFull -ExpectedUserSid $sourceUserSid -ClassicConsole:$ClassicConsole -AllowUnvalidatedBuild:$Force -Elevate:(-not$isAdmin) -SkipOrganize:$SkipOrganize -CleanupSource ([string]$CleanupSource) -RestoreFromBundle ([string]$RestoreFromBundle) -Language ([string]$Language) -DirectAction ([string]$DirectAction) -StartupProbe ([string]$StartupProbe) -ProbeArtifactRoot ([string]$VSOProbeArtifactRoot) -ProbeOwnerToken ([string]$VSOProbeOwnerToken) -ProbeMutexName ([string]$VSOProbeMutexName) -Wait)
         exit $childExit
 
     }catch{
@@ -1040,7 +1044,7 @@ trap {
 }
 
 # Visible product version is independent of the existing authenticated state format.
-$script:DisplayVersion = '1.2.4'
+$script:DisplayVersion = '1.2.5'
 $script:Version = '7.0.0' # Protected-state/Recovery compatibility identifier; not a UI label.
 $script:Release = 'RC R80'
 $script:NativeJournalRevision = 26
@@ -1076,6 +1080,7 @@ $script:CurrentTweakId = $null
 $script:LastRecoveryBundle = $null
 $script:ValidatedBuildMax = 26200
 $script:ValidatedOn = '2026-08-30'
+$script:AcceptedUnvalidatedBuild = $null
 $script:BenchmarkRoot = Join-Path $script:ReportRoot 'Benchmarks'
 $script:GamingProfileRoot = Join-Path $script:ConfigRoot 'GamingProfiles'
 $script:CleanupHistoryFile = Join-Path $script:ConfigRoot 'cleanup-history.json'
@@ -1927,8 +1932,6 @@ $script:TranslationsEn['LIMPIEZA GUIADA AUTOMATICA']='GUIDED AUTOMATIC CLEANUP'
 $script:TranslationsEn['Minecraft protegido: no toca logs, crash-reports, saves, Xaero, JourneyMap ni resourcepacks.']='Minecraft protection: does not touch logs, crash-reports, saves, Xaero, JourneyMap, or resource packs.'
 $script:TranslationsEn['¿Permitir cerrar Spotify/VS Code/Fortnite si hace falta? [S/N]']='Allow closing Spotify/VS Code/Fortnite if needed? [Y/N]'
 $script:TranslationsEn['ANALISIS PROFUNDO DE ALMACENAMIENTO (SOLO LECTURA)']='DEEP STORAGE ANALYSIS (READ-ONLY)'
-$script:TranslationsEn['No se pudo determinar de forma fiable la build de Windows. VSO7 bloquea ALTO/MUCHO PELIGRO por seguridad.']='The Windows build could not be determined reliably. VSO7 blocks HIGH/VERY DANGEROUS changes for safety.'
-$script:TranslationsEn['Los modos de diagnostico y los cambios de menor riesgo siguen disponibles cuando sus preflight individuales lo permiten.']='Diagnostics and lower-risk changes remain available when their individual preflight checks allow them.'
 $script:TranslationsEn['No existe el paquete.']='The package does not exist.'
 $script:TranslationsEn['Escribe REVERTIR para restaurar este paquete']='Type REVERT to restore this package'
 $script:TranslationsEn['Recuperacion completada y estado protegido reconciliado. Reinicia Windows para completar servicios/virtualizacion.']='Recovery completed and protected state reconciled. Restart Windows to finish service/virtualization changes.'
@@ -2095,8 +2098,6 @@ $script:TranslationsEn['Desactiva la grabacion/captura de juegos que Windows man
 $script:TranslationsEn['Reduce animaciones visuales de Windows; no cambia rendimiento del hardware.']='Reduces Windows visual animations; it does not change hardware performance.'
 $script:TranslationsEn['¿Limpiar ahora los temporales de mas de 7 dias? [S/N]']='Clean temporary files older than 7 days now? [Y/N]'
 $script:TranslationsEn['Espacio recuperado en esta ejecucion: {0}']='Space recovered in this run: {0}'
-$script:TranslationsEn['Esta build de Windows ({0}) es posterior a la ultima build validada por VSO7 ({1}).']='This Windows build ({0}) is newer than the latest build validated by VSO7 ({1}).'
-$script:TranslationsEn['VSO7 bloquea ALTO/MUCHO PELIGRO en builds posteriores hasta validarlas de forma real.']='VSO7 blocks HIGH and VERY DANGEROUS changes on newer builds until they are validated on real systems.'
 $script:TranslationsEn['RECUPERACION DESDE PAQUETE VSO7']='RECOVERY FROM A VSO7 BUNDLE'
 $script:TranslationsEn['Recovery rechazado antes de modificar Windows: {0}']='Recovery was rejected before Windows was changed: {0}'
 $script:TranslationsEn['Recovery rechazado antes de modificar Windows: no se pudo publicar el journal transaccional: {0}']='Recovery was rejected before Windows was changed because the transaction journal could not be published: {0}'
@@ -5851,7 +5852,7 @@ function Invoke-FirstRunOrganization {
         $sid=[string](Get-VSO7CurrentUserSidVSO).Value
         # El hijo se inicia mientras este proceso conserva el mutex. Como relevo interno, espera
         # en Enter-VSO7SingleInstance; el bloqueo solo se libera cuando el nuevo host ya arrancó.
-        $childStarted=Start-VSOTrustedMemoryHostBootstrap -PowerShellExe $exe -LoadedScriptText ([string]$script:BootstrapLoadedScriptContents) -OriginalSourcePath $targetScript -ExpectedUserSid $sid -ClassicConsole:$ClassicConsole -SkipOrganize -CleanupSource $source -Language ([string]$script:Language) -DirectAction ([string]$DirectAction) -StartupProbe ([string]$StartupProbe) -ProbeArtifactRoot ([string]$VSOProbeArtifactRoot) -ProbeOwnerToken ([string]$VSOProbeOwnerToken) -ProbeMutexName ([string]$VSOProbeMutexName) -InternalHandoff
+        $childStarted=Start-VSOTrustedMemoryHostBootstrap -PowerShellExe $exe -LoadedScriptText ([string]$script:BootstrapLoadedScriptContents) -OriginalSourcePath $targetScript -ExpectedUserSid $sid -ClassicConsole:$ClassicConsole -AllowUnvalidatedBuild:$Force -SkipOrganize -CleanupSource $source -Language ([string]$script:Language) -DirectAction ([string]$DirectAction) -StartupProbe ([string]$StartupProbe) -ProbeArtifactRoot ([string]$VSOProbeArtifactRoot) -ProbeOwnerToken ([string]$VSOProbeOwnerToken) -ProbeMutexName ([string]$VSOProbeMutexName) -InternalHandoff
         if(-not[bool]$childStarted){
             throw 'Windows no confirmó el relanzamiento de VSO7 desde su carpeta organizada.'
         }
@@ -6248,7 +6249,7 @@ function Initialize-Environment {
     Complete-VSO7LifecycleStageVSO -AfterName 'AFTER_START_TRANSCRIPT' -StartedMs $stage -Detail ('Active='+[string][bool]$script:TranscriptActive+';Suppressed='+[string][bool]$script:ProbeSuppressTranscript)
 
     $stage=Start-VSO7LifecycleStageVSO -BeforeName 'BEFORE_ENV_INITIAL_LOG_WRITE'
-    Write-VSO7Log ("Inicio VSO7 v{0}. Raiz: {1}" -f $script:Version,$script:Root)
+    Write-VSO7Log ("Inicio VSO7 v{0}. Raiz: {1}" -f $script:DisplayVersion,$script:Root)
     if([bool]$script:LogStorageFallbackUsed){
         Write-VSO7Log ("Logs: se usa fallback protegido en ProgramData porque la carpeta local no estaba disponible: {0}"-f$script:LogStorageFallbackReason) 'WARN'
     }else{
@@ -14636,6 +14637,35 @@ function Get-VSO7ServiceStatusVSO {
 
 }
 
+function Get-VSO7ExtremeServiceBaselineVSO {
+    param([Parameter(Mandatory=$true)][string]$Name)
+
+    $status=Get-VSO7ServiceStatusVSO -Name $Name
+    if($null-eq$status){return $null}
+    if($status-notin@('Running','Stopped')){
+        throw ('Servicio {0} en estado transitorio: {1}.' -f $Name,$status)
+    }
+    $path="HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    $start=Get-RegistrySnapshot -Path $path -Name 'Start'
+    if(-not$start.Exists-or$start.Kind-ine'DWord'){
+        throw ('Start del servicio {0} no existe o no es REG_DWORD.' -f $Name)
+    }
+    $startValue=[int]$start.Value
+    if($startValue-lt2-or$startValue-gt4-or($startValue-eq4-and$status-eq'Running')){
+        throw ('El estado del servicio {0} no permite restaurarlo con certeza (estado={1}, Start={2}).' -f $Name,$status,$startValue)
+    }
+    $delayed=Get-RegistrySnapshot -Path $path -Name 'DelayedAutoStart'
+    if($delayed.Exists-and$delayed.Kind-ine'DWord'){
+        throw ('DelayedAutoStart del servicio {0} no es REG_DWORD.' -f $Name)
+    }
+    return [pscustomobject]@{
+        StartValue=$startValue
+        DelayedAutoStartExists=[bool]$delayed.Exists
+        DelayedAutoStart=$(if($delayed.Exists){[int]$delayed.Value}else{$null})
+        WasRunning=($status-eq'Running')
+    }
+}
+
 function Backup-ExtremeService {
 
     param(
@@ -14650,54 +14680,18 @@ function Backup-ExtremeService {
         return $true
     }
 
-    try{
-        $serviceStatus=Get-VSO7ServiceStatusVSO -Name $Name
-    }catch{
-        Write-VSO7Log ("No se pudo consultar el servicio {0}: {1}"-f$Name,$_.Exception.Message) 'ERROR';
-        return $false
-    }
-    if ($null -eq $serviceStatus) {
-        return $false
-    }
-    if(@('Running','Stopped')-notcontains[string]$serviceStatus){
-        Write-VSO7Log ("Servicio {0} en estado transitorio {1}; VSO7 no lo modifica."-f$Name,$serviceStatus) 'WARN';
-        return $false
-    }
-
-    $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
     try {
-
-        $startSnapshot=Get-RegistrySnapshot -Path $regPath -Name 'Start'
-        if(-not[bool]$startSnapshot.Exists-or[string]$startSnapshot.Kind-ine'DWord'){
-            throw 'Start del servicio no es REG_DWORD o no existe.'
-        }
-        $startValue=[int]$startSnapshot.Value
-        if ($startValue -lt 2 -or $startValue -gt 4) {
-            throw ("Start={0} no es un modo de servicio de usuario que VSO7 deba modificar." -f $startValue)
-        }
-        if($startValue-eq4-and$serviceStatus-eq'Running'){
-            throw 'El servicio esta Running aunque Start=Disabled; VSO7 no puede prometer restaurar de forma exacta ese estado transitorio y se niega a modificarlo.'
-        }
-
-        $delayedSnapshot=Get-RegistrySnapshot -Path $regPath -Name 'DelayedAutoStart'
-        if([bool]$delayedSnapshot.Exists-and[string]$delayedSnapshot.Kind-ine'DWord'){
-            throw 'DelayedAutoStart del servicio existe pero no es REG_DWORD.'
-        }
-        $delayedExists=[bool]$delayedSnapshot.Exists
-        $delayedValue=if($delayedExists){
-            [int]$delayedSnapshot.Value
-        }else{
-            $null
-        }
+        $baseline=Get-VSO7ExtremeServiceBaselineVSO -Name $Name
+        if($null-eq$baseline){return $false}
 
         $script:ExtremeState.Services += [pscustomobject]@{
 
             TweakId = $TweakId;
             Name = $Name;
-            StartValue = $startValue
-            DelayedAutoStartExists = $delayedExists;
-            DelayedAutoStart = $delayedValue
-            WasRunning = ($serviceStatus -eq 'Running');
+            StartValue = $baseline.StartValue
+            DelayedAutoStartExists = $baseline.DelayedAutoStartExists;
+            DelayedAutoStart = $baseline.DelayedAutoStart;
+            WasRunning = $baseline.WasRunning;
             AppliedStartValue = 4
             AppliedDelayedAutoStartExists = $false;
             AppliedDelayedAutoStart = $null;
@@ -16209,39 +16203,61 @@ function Restore-ExtremeBcdForTweak {
 }
 
 function Get-WindowsBuildVSO {
+    try {
+        $build=[int](CimCmdlets\Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
+        if($build-gt0){return $build}
+    } catch {}
 
     try {
-        return [int](CimCmdlets\Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber
-    } catch {
-        return 0
-    }
-
+        $version=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        foreach($candidate in @($version.CurrentBuildNumber,$version.CurrentBuild)){
+            $build=0
+            if([int]::TryParse(([string]$candidate -split '\.')[0],[ref]$build)-and$build-gt0){return $build}
+        }
+    } catch {}
+    return 0
 }
 
-function Confirm-UnvalidatedBuildIfNeeded {
+function Get-VSO7ExtremeBuildAuthorizationVSO {
+    param([int]$MaxRisk)
 
-    param([array]$Tweaks)
-    $danger=@($Tweaks | Where-Object Risk -ge 3)
-    if($danger.Count -eq 0){
-        return $true
-    }
     $build=Get-WindowsBuildVSO
-    if($build-le0){
-
-        Write-VSOHost ''
-        Write-VSOHost 'No se pudo determinar de forma fiable la build de Windows. VSO7 bloquea ALTO/MUCHO PELIGRO por seguridad.' -ForegroundColor Red
-        return $false
-
+    $result=[pscustomobject]@{
+        Build=$build
+        Validated=($build-gt0-and$build-le$script:ValidatedBuildMax)
+        Allowed=$true
+        Authorization='NotRequired'
     }
-    if($build -le $script:ValidatedBuildMax){
-        return $true
+    if($result.Validated-or$MaxRisk-lt3){return $result}
+    if($script:Force){
+        $result.Authorization='Force'
+        return $result
     }
-    Write-VSOHost ''
-    Write-VSOHost ($(Get-VSO7ConsoleTextVSO -Es 'Esta build de Windows ({0}) es posterior a la ultima build validada por VSO7 ({1}).' -En 'This Windows build ({0}) is newer than the latest build validated by VSO7 ({1}).') -f $build,$script:ValidatedBuildMax) -ForegroundColor Red
-    Write-VSOHost 'VSO7 bloquea ALTO/MUCHO PELIGRO en builds posteriores hasta validarlas de forma real.' -ForegroundColor Yellow
-    Write-VSOHost 'Los modos de diagnostico y los cambios de menor riesgo siguen disponibles cuando sus preflight individuales lo permiten.' -ForegroundColor DarkGray
-    return $false
+    if($script:AcceptedUnvalidatedBuild-eq$build){
+        $result.Authorization='SessionConsent'
+        return $result
+    }
 
+    $warning=if($build-gt0){
+        (Get-VSO7ConsoleTextVSO -Es 'La build de Windows ({0}) es posterior a la ultima build validada por VSO7 ({1}).' -En 'Windows build {0} is newer than the latest build validated by VSO7 ({1}).') -f $build,$script:ValidatedBuildMax
+    }else{
+        Get-VSO7ConsoleTextVSO -Es 'VSO7 no pudo determinar la build de Windows.' -En 'VSO7 could not determine the Windows build.'
+    }
+    $question=Get-VSO7ConsoleTextVSO -Es 'VSO7 verificara los requisitos de cada ajuste. ¿Aceptas continuar en esta build durante esta sesion?' -En 'VSO7 will check the requirements of each tweak. Accept this Windows build for this session?'
+    if($script:GuiMode){
+        $result.Allowed=Show-VSO7GuiConfirmVSO -Message ($warning+"`n`n"+$question) -DefaultNo
+    }else{
+        Write-VSOHost $warning -ForegroundColor Yellow
+        Write-VSOHost $question -ForegroundColor Yellow
+        $result.Allowed=Confirm-Word -Word 'ACEPTO BUILD NO VALIDADA' -Message 'Escribe exactamente ACEPTO BUILD NO VALIDADA'
+    }
+    if($result.Allowed){
+        $script:AcceptedUnvalidatedBuild=$build
+        $result.Authorization='Confirmed'
+    }else{
+        $result.Authorization='Declined'
+    }
+    return $result
 }
 
 function Get-VSOExtremeTweaks {
@@ -16374,6 +16390,7 @@ function Test-PowerSettingAvailableVSO {
         }
         # Consultar por GUID evita depender de que una build concreta exponga el mismo alias textual.
         Invoke-NativeCommandVSO -FilePath 'powercfg.exe' -Arguments @('/query',$scheme,$subGuid,$settingGuid)|Out-Null
+        [void](Get-VSO7PowerSettingProviderSnapshotVSO -SubGroupAlias $SubGroup -SettingAlias $Setting -SchemeGuid $scheme)
         return $true
 
     }catch{
@@ -16421,145 +16438,84 @@ function Get-VSO7ExtremeNativeOwnershipStateVSO {
 }
 
 function Test-TweakAvailableVSO {
-
     param([Parameter(Mandatory=$true)]$Tweak)
-
-    try {
-
-        switch ([string]$Tweak.Id) {
-
-            'gaming.gamemode' {
-                return ((Get-VSO7ExtremeNativeOwnershipStateVSO -TweakId 'gaming.gamemode')-eq'None')
-            }
-            'search.indexing' {
-                return ($null -ne (Get-VSO7ServiceStatusVSO -Name 'WSearch'))
-            }
-            'xbox.services' {
-
-                $present = @('XblAuthManager','XblGameSave','XboxNetApiSvc' | Where-Object {
-                    $null -ne (Get-VSO7ServiceStatusVSO -Name ([string]$_))
-                })
-                return ($present.Count -gt 0)
-
-            }
-            'telemetry.diagtrack' {
-                return ($null -ne (Get-VSO7ServiceStatusVSO -Name 'DiagTrack'))
-            }
-            'services.spooler' {
-                return ($null -ne (Get-VSO7ServiceStatusVSO -Name 'Spooler'))
-            }
-            'services.location' {
-                return ($null -ne (Get-VSO7ServiceStatusVSO -Name 'lfsvc'))
-            }
-            'services.bluetooth' {
-                return ($null -ne (Get-VSO7ServiceStatusVSO -Name 'bthserv'))
-            }
-            'virtualization.hyperv' {
-
-                $f = Dism\Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Hypervisor -ErrorAction SilentlyContinue
-                return ($null -ne $f -and [string]$f.State -like 'Enable*')
-
-            }
-            'virtualization.wsl' {
-
-                $wsl = Dism\Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Windows-Subsystem-Linux -ErrorAction SilentlyContinue
-                $vmp = Dism\Get-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform -ErrorAction SilentlyContinue
-                return (($null -ne $wsl -and [string]$wsl.State -like 'Enable*') -or ($null -ne $vmp -and [string]$vmp.State -like 'Enable*'))
-
-            }
-            'virtualization.sandbox' {
-
-                $f = Dism\Get-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -ErrorAction SilentlyContinue
-                return ($null -ne $f -and [string]$f.State -like 'Enable*')
-
-            }
-            'power.usbSuspend' {
-                return (Test-PowerSettingAvailableVSO -SubGroup 'SUB_USB' -Setting 'USBSELECTIVE')
-            }
-            'power.pcieAspm' {
-                return (Test-PowerSettingAvailableVSO -SubGroup 'SUB_PCIEXPRESS' -Setting 'ASPM')
-            }
-            'security.memoryIntegrity' {
-                $locked=Test-SecuritySettingLockedVSO -Kind HVCI;
-                return ($false-eq$locked)
-            }
-            'security.credentialGuard' {
-                $locked=Test-CredentialGuardUefiLockVSO;
-                return ($false-eq$locked)
-            }
-            'security.vbs' {
-                $locked=Test-SecuritySettingLockedVSO -Kind VBS;
-                return ($false-eq$locked)
-            }
-            'virtualization.hypervisorLaunchOff' {
-
-                try{
-                    [void](Resolve-VSOSystemExecutable -Name 'bcdedit.exe')
-                }catch{
-                    return $false
-                }
-                return ((Get-BitLockerProtectionStateVSO) -eq 'Off')
-
-            }
-            default {
-                return $true
-            }
-
-        }
-
-    } catch {
-        return $false
-    }
-
+    return [string]::IsNullOrEmpty((Get-TweakUnavailableReasonVSO -Tweak $Tweak))
 }
 
 function Get-TweakUnavailableReasonVSO {
+    param([Parameter(Mandatory=$true)]$Tweak)
 
-    param($Tweak)
-    if (Test-TweakAvailableVSO -Tweak $Tweak) {
+    $id=[string]$Tweak.Id
+    try {
+        switch -Regex ($id) {
+            '^gaming\.gamemode$' {
+                $nativeState=Get-VSO7ExtremeNativeOwnershipStateVSO -TweakId $id
+                if($nativeState-eq'AlreadyApplied'){return 'Ya aplicado y protegido por una sesion Recovery de VSO7.'}
+                if($nativeState-ne'None'){return 'Una sesion Recovery de VSO7 posee Game Mode con un estado diferente o ambiguo; restaura/revisa esa sesion.'}
+            }
+            '^(search\.indexing|xbox\.services|telemetry\.diagtrack|services\.(spooler|location|bluetooth))$' {
+                $services=@(Get-VSO7ExtremeServiceDefinitions | Where-Object TweakId -eq $id)
+                if($id-like'services.*'){
+                    [void](Get-Command -Name 'Set-Service','Stop-Service','Start-Service' -CommandType Cmdlet -ErrorAction Stop)
+                    if($null-eq(Get-VSO7ExtremeServiceBaselineVSO -Name $services[0].Name)){
+                        return ((Get-VSO7ConsoleTextVSO -Es 'Servicio no disponible: {0}.' -En 'Service unavailable: {0}.') -f $services[0].Name)
+                    }
+                }else{
+                    $present=@($services | Where-Object {$null-ne(Get-VSO7ServiceStatusVSO -Name $_.Name)})
+                    if($present.Count-eq0){return 'Componente/servicio no presente o no modificable de forma segura en este Windows.'}
+                }
+            }
+            '^virtualization\.(hyperv|wsl|sandbox)$' {
+                [void](Get-Command -Name 'Dism\Disable-WindowsOptionalFeature','Dism\Enable-WindowsOptionalFeature' -CommandType Cmdlet -ErrorAction Stop)
+                $enabled=$false
+                foreach($feature in @(Get-VSO7ExtremeFeatureDefinitions | Where-Object TweakId -eq $id)){
+                    $current=Dism\Get-WindowsOptionalFeature -Online -FeatureName $feature.Name -ErrorAction Stop
+                    if($null-eq$current-or-not(Test-VSO7ExtremeFeatureStableStateVSO -State ([string]$current.State))){
+                        return ((Get-VSO7ConsoleTextVSO -Es 'Caracteristica no disponible o en estado transitorio: {0}.' -En 'Feature unavailable or in a transitional state: {0}.') -f $feature.Name)
+                    }
+                    if((Get-VSO7ExtremeFeatureStateClassVSO -State ([string]$current.State))-eq'Enabled'){$enabled=$true}
+                }
+                if(-not$enabled){return (Get-VSO7ConsoleTextVSO -Es 'Las caracteristicas de Windows requeridas ya estan deshabilitadas.' -En 'The required Windows features are already disabled.')}
+            }
+            '^power\.(usbSuspend|pcieAspm)$' {
+                $setting=Get-VSO7ExtremePowerDefinitions | Where-Object TweakId -eq $id
+                if(-not(Test-PowerSettingAvailableVSO -SubGroup $setting.SubGroupAlias -Setting $setting.SettingAlias)){
+                    return ((Get-VSO7ConsoleTextVSO -Es 'No se pudo leer el ajuste AC/DC {0} en el plan de energia activo.' -En 'Could not read the AC/DC setting {0} in the active power plan.') -f $setting.SettingAlias)
+                }
+            }
+            '^security\.(memoryIntegrity|credentialGuard|vbs)$' {
+                $locked=switch($id){
+                    'security.memoryIntegrity' {Test-SecuritySettingLockedVSO -Kind HVCI}
+                    'security.credentialGuard' {Test-CredentialGuardUefiLockVSO}
+                    'security.vbs' {Test-SecuritySettingLockedVSO -Kind VBS}
+                }
+                if($false-ne$locked){return (Get-VSO7ConsoleTextVSO -Es 'La proteccion esta bloqueada o no se pudo verificar el estado del bloqueo.' -En 'The protection is locked or its lock state could not be verified.')}
+
+                $deviceGuard=CimCmdlets\Get-CimInstance -Namespace 'root\Microsoft\Windows\DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop
+                if($null-eq$deviceGuard-or$null-eq$deviceGuard.VirtualizationBasedSecurityStatus){
+                    return (Get-VSO7ConsoleTextVSO -Es 'Win32_DeviceGuard no expone el estado de VBS.' -En 'Win32_DeviceGuard does not report the VBS state.')
+                }
+                foreach($target in @(Get-VSO7ExtremeRegistryDefinitions | Where-Object TweakId -eq $id)){
+                    # Credential Guard may have no local policy override. Its system key is required.
+                    if($target.Path-notlike 'HKLM:\SOFTWARE\Policies\*'-and-not(Test-Path -LiteralPath $target.Path -PathType Container -ErrorAction Stop)){
+                        return ((Get-VSO7ConsoleTextVSO -Es 'Clave de Registro requerida ausente: {0}.' -En 'Required registry key is missing: {0}.') -f $target.Path)
+                    }
+                    $value=Get-RegistrySnapshot -Path $target.Path -Name $target.Name
+                    if($value.Exists-and$value.Kind-ine$target.Kind){
+                        return ((Get-VSO7ConsoleTextVSO -Es 'Tipo de Registro inesperado: {0}\{1}.' -En 'Unexpected registry value type: {0}\{1}.') -f $target.Path,$target.Name)
+                    }
+                }
+            }
+            '^virtualization\.hypervisorLaunchOff$' {
+                $bitLocker=Get-BitLockerProtectionStateVSO
+                if($bitLocker-ne'Off'){return ((Get-VSO7ConsoleTextVSO -Es 'BCD bloqueado: BitLocker={0}; VSO7 exige Protection Off.' -En 'BCD changes blocked: BitLocker={0}; VSO7 requires Protection Off.') -f $bitLocker)}
+                [void](Get-BcdSnapshotVSO -Name 'hypervisorlaunchtype')
+            }
+        }
         return ''
+    } catch {
+        return ((Get-VSO7ConsoleTextVSO -Es 'No se pudo verificar un requisito de {0}: {1}' -En 'Could not verify a prerequisite for {0}: {1}') -f $id,$_.Exception.Message)
     }
-    switch ([string]$Tweak.Id) {
-
-        'gaming.gamemode' {
-            try{$nativeState=Get-VSO7ExtremeNativeOwnershipStateVSO -TweakId 'gaming.gamemode'}catch{return 'No se pudo validar de forma segura el ownership nativo de Game Mode.'}
-            if($nativeState-eq'AlreadyApplied'){return 'Ya aplicado y protegido por una sesion Recovery de VSO7.'}
-            if($nativeState-eq'Conflict'){return 'Una sesion Recovery de VSO7 posee Game Mode con un estado diferente o ambiguo; restaura/revisa esa sesion.'}
-            return 'Game Mode no esta disponible.'
-        }
-        'power.usbSuspend' {
-            return 'PowerCfg no expone este ajuste en el plan actual.'
-        }
-        'power.pcieAspm' {
-            return 'PowerCfg no expone ASPM en el plan actual.'
-        }
-        'virtualization.hyperv' {
-            return 'Hyper-V Hypervisor no esta habilitado; no hay nada que desactivar.'
-        }
-        'virtualization.wsl' {
-            return 'WSL/VMP no estan habilitados; no hay nada que desactivar.'
-        }
-        'virtualization.sandbox' {
-            return 'Windows Sandbox no esta habilitado.'
-        }
-        'security.memoryIntegrity' {
-            return 'Memory Integrity/HVCI esta bloqueado o su estado Locked no pudo verificarse con certeza; VSO7 no continuara.'
-        }
-        'security.credentialGuard' {
-            return 'Credential Guard usa UEFI lock o su estado no pudo verificarse con certeza; VSO7 no continuara.'
-        }
-        'security.vbs' {
-            return 'VBS esta bloqueado o su estado Locked no pudo verificarse con certeza; VSO7 no continuara.'
-        }
-        'virtualization.hypervisorLaunchOff' {
-            return ("BCD bloqueado: BitLocker={0}; VSO7 exige Protection Off." -f (Get-BitLockerProtectionStateVSO))
-        }
-        default {
-            return 'Componente/servicio no presente o no modificable de forma segura en este Windows.'
-        }
-
-    }
-
 }
 
 function Get-VSO7PendingRebootStateVSO {
@@ -19387,7 +19343,8 @@ function Show-ExtremeTweakInfo {
         Pause-Vico;
         return
     }
-    $available=Test-TweakAvailableVSO $Tweak
+    $unavailableReason=Get-TweakUnavailableReasonVSO -Tweak $Tweak
+    $available=[string]::IsNullOrEmpty($unavailableReason)
     Write-VSOHost $Tweak.Name -ForegroundColor (Get-RiskColorVSO $Tweak.Risk)
     Write-VSOHost ('-' * $Tweak.Name.Length)
     Write-VSOHost ("ID          : {0}" -f $Tweak.Id)
@@ -19402,7 +19359,7 @@ function Show-ExtremeTweakInfo {
         'Yellow'
     })
     if(-not$available){
-        Write-VSOHost ($(Get-VSO7ConsoleTextVSO -Es 'Motivo      : {0}' -En 'Reason      : {0}') -f (Get-TweakUnavailableReasonVSO $Tweak)) -ForegroundColor Yellow
+        Write-VSOHost ($(Get-VSO7ConsoleTextVSO -Es 'Motivo      : {0}' -En 'Reason      : {0}') -f $unavailableReason) -ForegroundColor Yellow
     }
     Write-VSOHost ($(Get-VSO7ConsoleTextVSO -Es 'Reversible  : {0}' -En 'Reversible  : {0}') -f $(if($Tweak.Reversible){
         'SI'
@@ -19456,7 +19413,8 @@ function Invoke-ApplyExtremeSelection {
             return New-VSO7OperationOutcomeR76VSO -Operation 'Extreme.Apply' -Status Failed -Error 'No se pudo determinar el estado de reinicio pendiente.'
         }
     }
-    if(-not(Confirm-UnvalidatedBuildIfNeeded -Tweaks $items)){
+    $buildAuthorization=Get-VSO7ExtremeBuildAuthorizationVSO -MaxRisk $maxRisk
+    if(-not$buildAuthorization.Allowed){
         Write-VSOHost 'Cancelado.';Pause-Vico
         return New-VSO7OperationOutcomeR76VSO -Operation 'Extreme.Apply' -Status Cancelled
     }
@@ -19472,8 +19430,14 @@ function Invoke-ApplyExtremeSelection {
     if($conflicts.Count){Write-VSOHost '';Write-VSOHost 'AVISOS DE COMPATIBILIDAD:' -ForegroundColor Yellow;foreach($warning in $conflicts){Write-VSOHost (" ! {0}" -f$warning) -ForegroundColor Yellow}}
     Write-VSOHost ''
 
-    $confirmed=$false
-    if($maxRisk-ge4){
+    if($script:GuiMode){
+        $restartCount=@($items|Where-Object Restart).Count
+        $message=(Get-VSO7ConsoleTextVSO -Es 'Aplicar {0} cambios (riesgo maximo: {1}). {2} requieren reinicio. ¿Continuar?' -En 'Apply {0} changes (maximum risk: {1}). {2} require restart. Continue?') -f $items.Count,(Get-RiskNameVSO $maxRisk),$restartCount
+        if($maxRisk-ge4){
+            $message=(Get-VSO7ConsoleTextVSO -Es 'MUCHO PELIGRO reduce protecciones reales o modifica el arranque del hipervisor.' -En 'VERY DANGEROUS reduces real security protections or changes hypervisor boot behavior.')+"`n`n"+$message
+        }
+        $confirmed=Show-VSO7GuiConfirmVSO -Message $message -DefaultNo
+    }elseif($maxRisk-ge4){
         Write-VSOHost 'MUCHO PELIGRO reduce protecciones reales o modifica el arranque del hipervisor.' -ForegroundColor Red
         $confirmed=[bool](Confirm-Word -Word 'QUIERO ARRIESGAR WINDOWS' -Message 'Escribe exactamente: QUIERO ARRIESGAR WINDOWS')
     }elseif($maxRisk-ge3){$confirmed=[bool](Confirm-Word -Word 'ALTO' -Message 'Escribe ALTO para confirmar')}
@@ -19505,8 +19469,9 @@ function Invoke-ApplyExtremeSelection {
                 Write-VSO7Log ("Ya aplicado por Recovery nativo; se conserva el rollback original: {0}."-f$tweak.Name) 'WARN'
                 continue
             }
-            if(-not(Test-TweakAvailableVSO -Tweak $tweak)){
-                $step.Status='Failed';$step.Error=(Get-TweakUnavailableReasonVSO -Tweak $tweak);[void]$steps.Add([pscustomobject]$step);$failCount++;Write-VSO7Log ("Se detiene: {0} ya no esta disponible. {1}" -f$tweak.Name,$step.Error) 'ERROR';break
+            $unavailableReason=Get-TweakUnavailableReasonVSO -Tweak $tweak
+            if($unavailableReason){
+                $step.Status='Failed';$step.Error=$unavailableReason;[void]$steps.Add([pscustomobject]$step);$failCount++;Write-VSO7Log ("Se detiene: {0} ya no esta disponible. {1}" -f$tweak.Name,$step.Error) 'ERROR';break
             }
             if([bool]$tweak.Reversible-and@($script:ExtremeState.AppliedTweaks|Where-Object{$_.Id-eq$tweak.Id}).Count-gt0){
                 Write-VSO7Log ("Ya estaba aplicado/registrado: {0}. Se conserva el rollback original." -f$tweak.Name) 'WARN';$step.Status='AlreadyApplied';$step.Applied=$true;[void]$steps.Add([pscustomobject]$step);$okCount++;continue
@@ -19515,7 +19480,13 @@ function Invoke-ApplyExtremeSelection {
                 $step.Status='Failed';$step.Error='Existe una transacción Pending previa.';[void]$steps.Add([pscustomobject]$step);$failCount++;Write-VSO7Log ("No se reaplica {0}: existe una transaccion Pending con evidencia de rollback. Revierte antes de continuar." -f$tweak.Name) 'ERROR';break
             }
             try{
-                Start-PendingExtremeTweakVSO -Tweak $tweak;Invoke-VSOTweak -Tweak $tweak;Complete-AppliedExtremeTweakVSO -Tweak $tweak
+                Start-PendingExtremeTweakVSO -Tweak $tweak
+                if(-not$buildAuthorization.Validated){
+                    $buildLabel=if($buildAuthorization.Build-gt0){[string]$buildAuthorization.Build}else{'Unknown'}
+                    Write-VSO7Log ('Extreme.Apply on unvalidated Windows build {0} (validated up to {1}, authorization={2}, tweak={3}, risk={4}).' -f $buildLabel,$script:ValidatedBuildMax,$buildAuthorization.Authorization,$tweak.Id,$tweak.Risk) 'WARN'
+                }
+                Invoke-VSOTweak -Tweak $tweak
+                Complete-AppliedExtremeTweakVSO -Tweak $tweak
                 $step.Status='Success';$step.Applied=$true;[void]$steps.Add([pscustomobject]$step);$okCount++
             }catch{
                 $originalError=[string]$_.Exception.Message;$step.Status='Failed';$step.Error=$originalError;$failCount++;Write-VSO7Log ("Fallo [{0}] {1}: {2}" -f$tweak.Id,$tweak.Name,$originalError) 'ERROR'
@@ -19735,8 +19706,9 @@ function Show-ExtremeOptimizer {
         }
         if($number-ge1-and$number-le$all.Count){
             $tweak=$all[$number-1];
-            if(-not(Test-TweakAvailableVSO -Tweak $tweak)){
-                Write-VSOHost (Get-TweakUnavailableReasonVSO -Tweak $tweak) -ForegroundColor Yellow;
+            $unavailableReason=Get-TweakUnavailableReasonVSO -Tweak $tweak
+            if($unavailableReason){
+                Write-VSOHost $unavailableReason -ForegroundColor Yellow;
                 Start-Sleep -Seconds 1
             }elseif($selected.ContainsKey($tweak.Id)){
                 $selected.Remove($tweak.Id)
@@ -22424,7 +22396,8 @@ function Get-VSO7ApplicabilityContextVSO {
     if($null-ne$script:VSO7ApplicabilityContext){
         return $script:VSO7ApplicabilityContext
     }
-    $build=$null;
+    $build=Get-WindowsBuildVSO
+    if($build-le0){$build=$null}
     $edition=$null;
     $cpuVendors=@();
     $gpuVendors=@();
@@ -22435,14 +22408,6 @@ function Get-VSO7ApplicabilityContextVSO {
     try{
 
         $cv=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
-        $b=[string]$cv.CurrentBuildNumber;
-        if([string]::IsNullOrWhiteSpace($b)){
-            $b=[string]$cv.CurrentBuild
-        }
-        $bi=0;
-        if([int]::TryParse(($b-split'\.')[0],[ref]$bi)){
-            $build=$bi
-        }
         $edition=[string]$cv.EditionID
 
     }catch{}
@@ -22629,12 +22594,6 @@ function Get-VSO7FeatureApplicabilityVSO {
             $result.Applicable=$false;
             $result.ReasonEs='Build de Windows demasiado antigua o no verificable';
             $result.ReasonEn='Windows build is too old or could not be verified';
-            return (Complete-VSO7ApplicabilityResultVSO -Result $result)
-        }
-        if(($a.PSObject.Properties.Name-contains'WindowsBuildMax')-and($null-eq$context.WindowsBuild-or[int]$context.WindowsBuild-gt[int]$a.WindowsBuildMax)){
-            $result.Applicable=$false;
-            $result.ReasonEs='Build de Windows fuera del rango revisado';
-            $result.ReasonEn='Windows build is outside the reviewed range';
             return (Complete-VSO7ApplicabilityResultVSO -Result $result)
         }
         if($a.PSObject.Properties.Name-contains'WindowsEdition'){
@@ -31666,9 +31625,10 @@ function Show-VSO7GuiWelcomeVSO {
 }
 
 function Show-VSO7GuiConfirmVSO {
-    param([Parameter(Mandatory=$true)][string]$Message,[string]$Title='')
+    param([Parameter(Mandatory=$true)][string]$Message,[string]$Title='',[switch]$DefaultNo)
     if([string]::IsNullOrWhiteSpace($Title)){ $Title=Get-VSO7GuiStringVSO 'ConfirmApplyTitle' }
-    return ([Windows.MessageBox]::Show($script:GuiWindow,$Message,$Title,[Windows.MessageBoxButton]::YesNo,[Windows.MessageBoxImage]::Warning)-eq[Windows.MessageBoxResult]::Yes)
+    $defaultResult=if($DefaultNo){[Windows.MessageBoxResult]::No}else{[Windows.MessageBoxResult]::None}
+    return ([Windows.MessageBox]::Show($script:GuiWindow,$Message,$Title,[Windows.MessageBoxButton]::YesNo,[Windows.MessageBoxImage]::Warning,$defaultResult)-eq[Windows.MessageBoxResult]::Yes)
 }
 
 function Show-VSO7GuiErrorVSO {
@@ -33144,7 +33104,14 @@ function Show-VSO7GuiExtremePageVSO {
     $search.Add_TextChanged([Windows.Controls.TextChangedEventHandler]{param($s,$e);Update-VSO7GuiExtremeFilterR69VSO -Context $s.DataContext});$risk.Add_SelectionChanged([Windows.Controls.SelectionChangedEventHandler]{param($s,$e);Update-VSO7GuiExtremeFilterR69VSO -Context $s.DataContext});$category.Add_SelectionChanged([Windows.Controls.SelectionChangedEventHandler]{param($s,$e);Update-VSO7GuiExtremeFilterR69VSO -Context $s.DataContext})
     $clear.Add_Click([Windows.RoutedEventHandler]{param($s,$e);$c=$s.DataContext;foreach($x in @($c.Rows)){$x.IsSelected=$false};Refresh-VSO7GuiCategorizedSurfaceR53VSO -Context $c})
     $dry.Add_Click([Windows.RoutedEventHandler]{param($s,$e);try{$sel=@($s.DataContext.Rows|Where-Object{$_.IsSelected});if($sel.Count-eq0){Set-VSO7GuiStatusVSO (Get-VSO7GuiStringVSO 'NoSelection');return};[void](Set-VSO7GuiOperationOutcomeR76VSO (Invoke-ExtremeDryRun -Tweaks @($sel|ForEach-Object{$_.Raw}) -SuppressPresentation))}catch{Invoke-VSO7GuiCallbackFailureVSO -ErrorRecord $_ -Context 'Extreme.DryRun'}})
-    $apply.Add_Click([Windows.RoutedEventHandler]{param($s,$e);try{$sel=@($s.DataContext.Rows|Where-Object{$_.IsSelected});if($sel.Count-eq0){Set-VSO7GuiStatusVSO (Get-VSO7GuiStringVSO 'NoSelection');return};$restart=@($sel|Where-Object{$_.RestartText-notin@('No restart','Sin reinicio')});if(-not(Show-VSO7GuiConfirmVSO $(if($script:Language-eq'es'){"Aplicar $($sel.Count) cambios de riesgo alto. $($restart.Count) requieren reinicio. ¿Continuar?"}else{"Apply $($sel.Count) high-risk changes. $($restart.Count) require restart. Continue?"}))){[void](Set-VSO7GuiOperationOutcomeR76VSO (New-VSO7OperationOutcomeR76VSO -Operation 'Extreme.Apply' -Status Cancelled));return};$max=($sel|Measure-Object Risk -Maximum).Maximum;$token=if($max-ge4){'QUIERO ARRIESGAR WINDOWS'}elseif($max-ge3){'ALTO'}else{$null};if($token){$script:GuiApprovedConfirmations[$token]=$true};[void](Set-VSO7GuiOperationOutcomeR76VSO (Invoke-ApplyExtremeSelection -Tweaks @($sel|ForEach-Object{$_.Raw})))}catch{Invoke-VSO7GuiCallbackFailureVSO -ErrorRecord $_ -Context 'Extreme.Apply'}})
+    $apply.Add_Click([Windows.RoutedEventHandler]{
+        param($s,$e)
+        try{
+            $sel=@($s.DataContext.Rows|Where-Object IsSelected)
+            if($sel.Count-eq0){Set-VSO7GuiStatusVSO (Get-VSO7GuiStringVSO 'NoSelection');return}
+            [void](Set-VSO7GuiOperationOutcomeR76VSO (Invoke-ApplyExtremeSelection -Tweaks @($sel|ForEach-Object{$_.Raw})))
+        }catch{Invoke-VSO7GuiCallbackFailureVSO -ErrorRecord $_ -Context 'Extreme.Apply'}
+    })
     Set-VSO7GuiPageR44VSO $p;Start-VSO7GuiCategorizedBuildR53VSO -Context $ctx
 }
 
@@ -33658,7 +33625,7 @@ namespace VSO7.Interop {
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
       <TextBlock Text="VSO7" FontSize="36" FontWeight="Bold" Foreground="#E3A35D"/>
-      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.4" FontSize="14" Foreground="#BDA98D"/>
+      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.5" FontSize="14" Foreground="#BDA98D"/>
       <TextBlock Name="HomeSubtitle" Margin="0,8,0,0" Foreground="#D8C7AE" FontSize="14"/>
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel Name="Cards" Orientation="Horizontal"/></ScrollViewer>
@@ -34911,8 +34878,7 @@ function Measure-VSO7Performance {
         else{Write-Progress -Activity 'VSO7 - midiendo actividad de fondo' -Completed}
     }
     $elapsedSeconds=[math]::Round([double]$timer.Elapsed.TotalSeconds,2)
-    $osBuild=0
-    try{$osBuild=[int](CimCmdlets\Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).BuildNumber}catch{}
+    $osBuild=Get-WindowsBuildVSO
     $driveFree=$null
     try{
         $systemDrive=if($script:SystemDrive){[string]$script:SystemDrive}else{[IO.Path]::GetPathRoot([string]$script:WindowsRoot).TrimEnd('\')}
