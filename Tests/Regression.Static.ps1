@@ -74,10 +74,13 @@ $definition=[pscustomobject]@{FeatureId='V7FE007';Mode='Registry';Apply=@()}
 $catalog=[pscustomobject]@{FeatureId='V7FE007';ConflictsWith=@();MutuallyExclusiveGroup=''}
 $script:FakeNativeSessions=@($emptyPartial)
 Assert-Test (Assert-VSO7NativeOwnershipAvailableVSO -Requested @('V7FE007') -Catalog @($catalog) -Definitions @($definition)) 'Native ownership: previous zero-entry failure allows a retry'
+$ownedPartial|Add-Member -NotePropertyName Schema -NotePropertyValue 2
 $script:FakeNativeSessions=@($ownedPartial)
+Assert-Test (Assert-VSO7NativeOwnershipAvailableVSO -Requested @('V7FE007') -Catalog @($catalog) -Definitions @($definition)) 'Native ownership: a modern backup can be reused by its feature'
+$script:FakeNativeSessions=@($pendingWithoutJournal)
 $ownershipBlocked=$false
 try{[void](Assert-VSO7NativeOwnershipAvailableVSO -Requested @('V7FE007') -Catalog @($catalog) -Definitions @($definition))}catch{$ownershipBlocked=$true}
-Assert-Test $ownershipBlocked 'Native ownership: a session with a target entry still blocks a second owner'
+Assert-Test $ownershipBlocked 'Native ownership: an unresolved session without entries remains blocked'
 
 # Compile the exact C# declaration from the source in this isolated test process.
 $init=Get-FunctionText 'Initialize-VSO7PowerReadApiVSO'

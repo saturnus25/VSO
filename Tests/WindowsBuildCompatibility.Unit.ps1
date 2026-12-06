@@ -7,7 +7,7 @@ $ast=[Management.Automation.Language.Parser]::ParseFile($SourcePath,[ref]$tokens
 if($errors.Count){throw ($errors -join [Environment]::NewLine)}
 
 foreach($name in @(
-    'Get-VSO7ExtremeBuildAuthorizationVSO','Get-VSO7ConsoleTextVSO','Confirm-Word',
+    'Get-VSO7ExtremeBuildAuthorizationVSO','Get-VSO7ConsoleTextVSO','Confirm-Word','Write-VSO7Log',
     'Start-VSOTrustedMemoryHostBootstrap','Invoke-ApplyExtremeSelection','New-VSO7OperationOutcomeR76VSO',
     'Get-TweakUnavailableReasonVSO','Get-VSO7ExtremeServiceDefinitions','Get-VSO7ExtremeServiceBaselineVSO',
     'Get-VSO7ExtremeRegistryDefinitions','Get-VSO7ExtremePowerDefinitions','Test-PowerSettingAvailableVSO',
@@ -58,6 +58,7 @@ $script:AcceptedUnvalidatedBuild=$null
 $script:Build=26200
 $script:Calls=[Collections.Generic.List[string]]::new()
 $script:Log=[Collections.Generic.List[string]]::new()
+$script:Visible=[Collections.Generic.List[string]]::new()
 $script:Reply=''
 $script:ApproveGui=$false
 $script:PendingReboot=$false
@@ -73,7 +74,8 @@ $script:DeviceGuardKey=$true
 $fixtures=@{DeviceGuard=$true;Features=@{'Microsoft-Windows-Subsystem-Linux'='Enabled';VirtualMachinePlatform='Disabled'}}
 
 function Get-WindowsBuildVSO {return $script:Build}
-function Write-VSOHost {}
+function Write-VSOHost {param($Object);$script:Visible.Add([string]$Object)}
+function Convert-VSOText {param($Value);return $Value}
 function Write-Title {}
 function Pause-Vico {}
 function Read-VSOHost {
@@ -115,7 +117,20 @@ function Start-PendingExtremeTweakVSO {$script:Calls.Add('Journal')}
 function Complete-AppliedExtremeTweakVSO {$script:Calls.Add('Commit')}
 function Invoke-VSOTweak {$script:Calls.Add('Writer');if($script:FailWriter){throw 'mock writer failed'}}
 function Restore-ExtremeTweak {$script:Calls.Add('Rollback');return $true}
-function Write-VSO7Log {param($Message,$Level);$script:Log.Add($Message)}
+$script:LogFile=Join-Path ([IO.Path]::GetTempPath()) ('VSO7.BuildAudit.'+[guid]::NewGuid().ToString('N')+'.log')
+try{
+    Write-VSO7Log 'Build audit' 'WARN' -FileOnly
+    Write-VSO7Log 'Visible warning' 'WARN'
+    $written=[IO.File]::ReadAllText($script:LogFile)
+    Assert-Test ($written.Contains('Build audit')-and$written.Contains('Visible warning')-and-not$script:Visible.Contains('Build audit')-and$script:Visible.Contains('Visible warning')) 'FileOnly keeps the audit entry in the log while regular warnings still reach the screen.'
+}finally{
+    [IO.File]::Delete($script:LogFile)
+}
+function Write-VSO7Log {
+    param($Message,$Level,[switch]$FileOnly)
+    $script:Log.Add($Message)
+    if(-not$FileOnly){Write-VSOHost $Message}
+}
 
 $dism=New-Module -Name Dism -ArgumentList $fixtures -ScriptBlock {
     param($Fixtures)
@@ -191,6 +206,17 @@ $script:Calls.Clear()
 $script:Log.Clear()
 $outcome=Invoke-ApplyExtremeSelection -Tweaks @($service)
 Assert-Test ($outcome.Status-eq'Success'-and($script:Calls -join ',')-eq'Global preflight,Type exactly: HIGH,Restore point,Backup,Journal,Writer,Commit,Finalize'-and$script:Log[0]-match'26300.*authorization=Force.*services\.spooler') 'The writer runs after backup and journals its actual attempt on the unvalidated build.'
+$cleanup=[pscustomobject]@{Id='cleanup.dev';Name='Mock cache cleanup';Risk=1;Restart=$false;Reversible=$false}
+foreach($language in @('es','en')){
+    $script:Language=$language
+    $script:Reply=if($language-eq'es'){'ALTO'}else{'HIGH'}
+    $script:Visible.Clear()
+    $script:Log.Clear()
+    $outcome=Invoke-ApplyExtremeSelection -Tweaks @($service,$cleanup)
+    $noticePattern=if($language-eq'es'){'^La build 26300 de Windows .* build validada es la 26200\.$'}else{'^VSO7 has yet to validate Windows build 26300\. The last validated build is 26200\.$'}
+    Assert-Test ($outcome.Status-eq'Success'-and@($script:Visible|Where-Object {$_-match$noticePattern}).Count-eq1-and@($script:Visible|Where-Object {$_-match'authorization='}).Count-eq0) ('One readable build notice is shown for the full selection in '+$language+'.')
+    Assert-Test ($script:Log.Count-eq2-and$script:Log[0]-match'tweak=services\.spooler, risk=3'-and$script:Log[1]-match'tweak=cleanup\.dev, risk=1') ('Both executed tweaks keep their individual build audit entries in '+$language+'.')
+}
 $script:FailWriter=$true
 $script:Calls.Clear()
 $outcome=Invoke-ApplyExtremeSelection -Tweaks @($service)

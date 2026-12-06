@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-VSO7 - Vico Safe Optimizer 1.2.5
+VSO7 - Vico Safe Optimizer 1.2.6
 ======================================
 Optimizador modular para Windows 10/11 centrado en cambios medibles, explicitos
 y reversibles. Incluye medicion A/B, VSO Score y sesiones Gaming temporales.
@@ -318,7 +318,7 @@ try{
                 if(-not$info.FileName.StartsWith($apps.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){
                     throw 'Windows Terminal is outside the protected WindowsApps directory.'
                 }
-                $info.Arguments='-w new new-tab --title "VSO7 1.2.5" '
+                $info.Arguments='-w new new-tab --title "VSO7 1.2.6" '
                 $info.UseShellExecute=$false
                 $info.CreateNoWindow=$true
                 $info.RedirectStandardInput=$true
@@ -1044,10 +1044,10 @@ trap {
 }
 
 # Visible product version is independent of the existing authenticated state format.
-$script:DisplayVersion = '1.2.5'
+$script:DisplayVersion = '1.2.6'
 $script:Version = '7.0.0' # Protected-state/Recovery compatibility identifier; not a UI label.
 $script:Release = 'RC R80'
-$script:NativeJournalRevision = 26
+$script:NativeJournalRevision = 27
 $script:ProductName = 'VSO7'
 $script:ExecutionScriptPath=$PSCommandPath
 $script:ScriptPath=if(-not[string]::IsNullOrWhiteSpace([string]$script:BootstrapOriginalSourcePath)){
@@ -3969,13 +3969,15 @@ function Write-VSO7Log {
 
     param(
         [Parameter(Mandatory=$true)][string]$Message,
-        [ValidateSet('INFO','WARN','ERROR','CHANGE')][string]$Level = 'INFO'
+        [ValidateSet('INFO','WARN','ERROR','CHANGE')][string]$Level = 'INFO',
+        [switch]$FileOnly
     )
 
     $line = "[{0}] [{1}] {2}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'),$Level,$Message
     try {
         Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
     } catch {}
+    if($FileOnly){return}
 
     $shown = [string](Convert-VSOText -Value $Message)
     switch ($Level) {
@@ -11740,6 +11742,83 @@ function Get-VSO7NativeFeaturePreflightSnapshotVSO {
 
 }
 
+function Test-VSO7NativeFeaturePreflightMatchVSO {
+    param([Parameter(Mandatory=$true)]$Expected,[Parameter(Mandatory=$true)]$Current,[array]$Applied=@())
+
+    $appliedEntries=@($Applied|Where-Object Status -eq 'Applied')
+    if(-not$appliedEntries.Count){return ([string]$Current.Hash-ceq[string]$Expected.Hash)}
+    # Project only changes confirmed by this batch's journal. All unrelated fields
+    # must still match the approved snapshot, including device identities and tasks.
+    $snapshot=$Expected.Snapshot|ConvertTo-Json -Depth 12 -Compress|ConvertFrom-Json
+    foreach($item in $snapshot.Items){
+        foreach($entry in $appliedEntries){
+            switch([string]$entry.Type){
+                'RegistryValue' {
+                    if($snapshot.Mode-eq'Registry'-and[string]$item.Path-ieq[string]$entry.Path-and[string]$item.Name-ieq[string]$entry.Name-and(Test-VSO7NativeRegistrySnapshotEqualVSO -A $item.State -B $entry)){
+                        $item.State.Exists=$entry.AppliedExists
+                        $item.State.Kind=$entry.AppliedKind
+                        $item.State.Value=$entry.AppliedValue
+                    }
+                }
+                'PowerSetting' {
+                    if($snapshot.Mode-eq'PowerSetting'-and[string]$item.State.SchemeGuid-ieq[string]$entry.SchemeGuid-and[string]$item.SubGroup-ieq[string]$entry.SubGroupAlias-and[string]$item.Setting-ieq[string]$entry.SettingAlias){
+                        if($entry.OwnsAC-and$null-ne$entry.AppliedAC-and$entry.AC-eq$item.State.AC){$item.State.AC=$entry.AppliedAC}
+                        if($entry.OwnsDC-and$null-ne$entry.AppliedDC-and$entry.DC-eq$item.State.DC){$item.State.DC=$entry.AppliedDC}
+                    }
+                }
+                'NetOffloadGlobal' {
+                    if($snapshot.Mode-eq'NetOffloadGlobal'-and$item.Property-eq$entry.Property-and$item.State-ceq$entry.Value){$item.State=$entry.AppliedValue}
+                }
+                'FsutilNtfsTrim' {
+                    if($snapshot.Mode-eq'FsutilTrim'-and$item.State.NtfsDisabled-eq$entry.Disabled-and$item.State.ReFsVolumeCount-eq$entry.ReFsVolumeCount){
+                        $item.State.NtfsDisabled=$entry.AppliedDisabled
+                    }
+                }
+                'ScheduledTaskState' {
+                    if($snapshot.Mode-eq'ScheduledTaskState'-and$item.State.TaskPath-eq$entry.TaskPath-and$item.State.TaskName-eq$entry.TaskName-and$item.State.Enabled-eq$entry.Enabled-and$item.State.State-ceq$entry.State-and$item.State.DefinitionSha256-ceq$entry.BaselineDefinitionSha256-and$item.State.DefinitionCoreSha256-ceq$entry.BaselineDefinitionCoreSha256){
+                        $item.State.Enabled=$entry.AppliedEnabled
+                        $item.State.State=$entry.AppliedTaskState
+                        $item.State.DefinitionSha256=$entry.AppliedDefinitionSha256
+                        $item.State.DefinitionCoreSha256=$entry.AppliedDefinitionCoreSha256
+                    }
+                }
+                default {
+                    foreach($target in @($item.Targets|Where-Object {$null-ne$_})){
+                        if($entry.InterfaceGuid-and($target.InterfaceGuid-ine$entry.InterfaceGuid-or$target.PnPDeviceID-ine$entry.PnPDeviceID-or$target.InterfaceDescription-ine$entry.InterfaceDescription)){continue}
+                        switch([string]$entry.Type){
+                            'NetAdapterRss' {
+                                if($snapshot.Mode-eq'NetAdapterRss'-and$target.Enabled-eq$entry.Enabled){$target.Enabled=$entry.AppliedEnabled}
+                            }
+                            'NetAdapterAdvancedProperty' {
+                                if($snapshot.Mode-eq'NetAdapterAdvanced'-and$target.RegistryKeyword-ieq$entry.RegistryKeyword-and(Test-VSO7StringSequenceEqualVSO -A $target.RegistryValue -B $entry.RegistryValue)){
+                                    $target.RegistryValue=@($entry.AppliedValue)
+                                    $target.DisplayValue=$entry.AppliedDisplayValue
+                                }
+                            }
+                            'NetAdapterPower' {
+                                if($snapshot.Mode-eq'NetAdapterPower'-and$target.Property-eq$entry.Property-and$target.Value-ceq$entry.Value){$target.Value=$entry.AppliedValue}
+                            }
+                            'NetTcpSetting' {
+                                if($snapshot.Mode-eq'NetTcpSetting'-and$target.SettingName-eq$entry.SettingName-and$target.Property-eq$entry.Property-and$target.Value-ceq$entry.Value-and$target.EffectiveValue-ceq$entry.EffectiveValue){
+                                    $target.Value=$entry.AppliedValue
+                                    $target.EffectiveValue=$entry.AppliedEffectiveValue
+                                }
+                            }
+                            'NetTcpCimSetting' {
+                                if($snapshot.Mode-eq'NetTcpCimSetting'-and$target.SettingName-eq$entry.SettingName-and$target.Value-ceq$entry.Value-and$target.RawValue-eq$entry.RawValue){
+                                    $target.Value=$entry.AppliedValue
+                                    $target.RawValue=$entry.AppliedRawValue
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return (($snapshot|ConvertTo-Json -Depth 12 -Compress)-ceq($Current.Snapshot|ConvertTo-Json -Depth 12 -Compress))
+}
+
 function Get-VSO7KnownInternalNativeOwnershipIdsVSO {
 
     # Ownership IDs created by VSO7 subsystems that are intentionally not public catalog features.
@@ -11885,7 +11964,7 @@ function Get-VSO7NativeEntryTargetClaimsVSO {
         }
         'PowerSetting' {
 
-            $base=('POWER|{0}|{1}'-f([string]$Entry.SubGroupAlias).ToLowerInvariant(),([string]$Entry.SettingAlias).ToLowerInvariant())
+            $base=('POWER|{0}|{1}|{2}'-f([string]$Entry.SchemeGuid).ToLowerInvariant(),([string]$Entry.SubGroupAlias).ToLowerInvariant(),([string]$Entry.SettingAlias).ToLowerInvariant())
             $claims=@();
             if([bool]$Entry.OwnsAC){
                 $claims+=($base+'|AC')
@@ -11906,15 +11985,16 @@ function Get-VSO7NativeEntryTargetClaimsVSO {
             return @(('NETGLOBAL|'+([string]$Entry.Property).ToLowerInvariant()))
         }
         'NetTcpSetting' {
-            return @(('TCP|'+([string]$Entry.Property).ToLowerInvariant()+'|*'))
+            return @(('TCP|'+([string]$Entry.Property).ToLowerInvariant()+'|'+([string]$Entry.SettingName).ToLowerInvariant()))
         }
         'NetTcpCimSetting' {
-            return @('TCPCIM|timestamps|*')
+            return @(('TCP|timestamps|'+([string]$Entry.SettingName).ToLowerInvariant()))
         }
         'FsutilNtfsTrim' {
             return @('FSUTIL|ntfs|disabledeletenotify')
         }
         'NetAdapterRss' {
+            if([string]::IsNullOrWhiteSpace([string]$Entry.InterfaceGuid)){return @('RSS|*')}
             return @(('RSS|'+([string]$Entry.InterfaceGuid).ToLowerInvariant()))
         }
         'NetAdapterAdvancedProperty' {
@@ -11994,7 +12074,7 @@ function Get-VSO7NativeFeatureStaticTargetClaimsVSO {
             }
         }
         'NetTcpCimSetting' {
-            $claims+='TCPCIM|timestamps|*'
+            $claims+='TCP|timestamps|*'
         }
         'FsutilTrim' {
             $claims+='FSUTIL|ntfs|disabledeletenotify'
@@ -12107,126 +12187,49 @@ function Test-VSO7NativeTargetClaimOverlapVSO {
 }
 
 function Assert-VSO7NativeOwnershipAvailableVSO {
+    param([Parameter(Mandatory=$true)][array]$Requested,[Parameter(Mandatory=$true)][array]$Catalog,
+          [AllowNull()][array]$Definitions=$null,[AllowNull()][array]$ActiveSessions=$null)
 
-    param([Parameter(Mandatory=$true)][array]$Requested,[Parameter(Mandatory=$true)][array]$Catalog,[AllowNull()][array]$Definitions=$null)
-    $requestedIds=@($Requested|ForEach-Object{
-        [string]$_
-    }|Where-Object{
-        -not[string]::IsNullOrWhiteSpace($_)
-    }|Select-Object -Unique)
-    if($requestedIds.Count-eq0){
-        return $true
-    }
-    if($null-eq$Definitions){
-        $Definitions=@((Get-VSO7NativeDataVSO).Features)
-    }
-    $requestedClaims=@();
-    foreach($requestedId in $requestedIds){
-        if($requestedId-ieq'V7GP-PERAPP'){
-            continue
-        };
-        if(@($Definitions|Where-Object{
-            [string]$_.FeatureId-ceq[string]$requestedId
-        }).Count-eq1){
-            $requestedClaims+=@(Get-VSO7NativeFeatureStaticTargetClaimsVSO -FeatureId $requestedId -Definitions $Definitions)
+    if($null-eq$Definitions){$Definitions=@((Get-VSO7NativeDataVSO).Features)}
+    if($null-eq$ActiveSessions){$ActiveSessions=@(Get-VSO7NativeBackupSessionsVSO)}
+    $metadata=@{}
+    foreach($item in $Catalog){$metadata[[string]$item.FeatureId]=$item}
+    $knownInternal=@(Get-VSO7KnownInternalNativeOwnershipIdsVSO)
+    $claimsById=@{}
+    foreach($session in @($ActiveSessions|Where-Object Status -ne 'Restored')){
+        foreach($ownedId in $session.Features){
+            if(-not(Test-VSO7NativeFeatureOwnsActiveTargetVSO -Session $session -FeatureId $ownedId)){continue}
+            if($knownInternal-icontains$ownedId){continue}
+            if(-not$metadata.ContainsKey($ownedId)){
+                throw ('Recovery nativo activo contiene ownership desconocido: {0}.'-f$ownedId)
+            }
+            $owned=$metadata[$ownedId]
+            foreach($requestedId in $Requested){
+                if($knownInternal-icontains$requestedId){continue}
+                $candidate=$metadata[$requestedId]
+                if($null-eq$candidate){throw ('No se puede resolver metadata para {0}.'-f$requestedId)}
+                $group=[string]$candidate.MutuallyExclusiveGroup
+                $conflict=@($candidate.ConflictsWith)-icontains$ownedId-or@($owned.ConflictsWith)-icontains$requestedId-or(-not[string]::IsNullOrWhiteSpace($group)-and$group-ieq[string]$owned.MutuallyExclusiveGroup)
+                if($requestedId-ieq$ownedId-or$conflict){
+                    if([int]$session.Schema-lt2-or-not@($session.Entries).Count){
+                        throw ('No se puede reutilizar el respaldo incompleto o legado de {0}.'-f$ownedId)
+                    }
+                    if($requestedId-ieq$ownedId){continue}
+                    foreach($id in @($ownedId,$requestedId)){
+                        if(-not$claimsById.ContainsKey($id)){$claimsById[$id]=@(Get-VSO7NativeFeatureStaticTargetClaimsVSO -FeatureId $id -Definitions $Definitions)}
+                    }
+                    # A different value on the same target is a new revision. Unrelated feature conflicts still apply.
+                    $shared=@(foreach($a in $claimsById[$requestedId]){
+                        foreach($b in $claimsById[$ownedId]){
+                            if($a-ieq$b){$a}
+                        }
+                    })
+                    if(-not$shared.Count){throw ('La feature {0} entra en conflicto con {1}, que tiene otros targets activos.'-f$requestedId,$ownedId)}
+                }
+            }
         }
-    }
-    $knownPublic=@($Catalog|ForEach-Object{
-        [string]$_.FeatureId
-    })
-    $knownAll=@($knownPublic)+@(Get-VSO7KnownInternalNativeOwnershipIdsVSO)
-    foreach($session in @(Get-VSO7NativeBackupSessionsVSO|Where-Object{
-        [string]$_.Status-cne'Restored'
-    })){
-
-        $activeClaims=@();
-        foreach($entry in @($session.Entries)){
-            $activeClaims+=@(Get-VSO7NativeEntryTargetClaimsVSO -Entry $entry)
-        }
-        foreach($requestedClaim in @($requestedClaims)){
-
-            foreach($activeClaim in @($activeClaims)){
-                if(Test-VSO7NativeTargetClaimOverlapVSO -A ([string]$requestedClaim) -B ([string]$activeClaim)){
-                    throw ('Recovery nativo activo ya posee el target {0}; no se crea una segunda capa nativa sobre el mismo target.'-f$activeClaim)
-                }
-            }
-
-        }
-        foreach($ownedId in @($session.Features|ForEach-Object{
-            [string]$_
-        })){
-
-            if(-not(Test-VSO7NativeFeatureOwnsActiveTargetVSO -Session $session -FeatureId $ownedId)){
-                continue
-            }
-            if($knownAll-cnotcontains$ownedId){
-                throw ('Recovery nativo activo contiene ownership desconocido para esta build: {0}.'-f$ownedId)
-            }
-            if($ownedId-ieq'V7GP-PERAPP'){
-                continue
-            }
-            $owned=@($Catalog|Where-Object{
-                [string]$_.FeatureId-ceq$ownedId
-            }|Select-Object -First 1)
-            if($owned.Count-ne1){
-                throw ('No se puede resolver metadata del owner nativo activo: {0}.'-f$ownedId)
-            }
-            foreach($requestedId in $requestedIds){
-
-                if($requestedId-ieq'V7GP-PERAPP'){
-                    continue
-                }
-                $candidate=@($Catalog|Where-Object{
-                    [string]$_.FeatureId-ceq$requestedId
-                }|Select-Object -First 1)
-                if($candidate.Count-ne1){
-                    throw ('No se puede resolver metadata de la feature solicitada: {0}.'-f$requestedId)
-                }
-                if($requestedId-ieq$ownedId){
-                    throw ('La feature {0} ya tiene ownership nativo activo en otra sesion.'-f$requestedId)
-                }
-                if(@($candidate[0].ConflictsWith|ForEach-Object{
-                    [string]$_
-                })-icontains$ownedId-or@($owned[0].ConflictsWith|ForEach-Object{
-                    [string]$_
-                })-icontains$requestedId){
-                    throw ('La feature {0} entra en conflicto con ownership nativo activo de {1}.'-f$requestedId,$ownedId)
-                }
-                $requestedGroup=[string]$candidate[0].MutuallyExclusiveGroup;
-                $ownedGroup=[string]$owned[0].MutuallyExclusiveGroup
-                if(-not[string]::IsNullOrWhiteSpace($requestedGroup)-and$requestedGroup-ieq$ownedGroup){
-                    throw ('La feature {0} comparte MutuallyExclusiveGroup {1} con ownership nativo activo de {2}.'-f$requestedId,$requestedGroup,$ownedId)
-                }
-
-            }
-
-        }
-
     }
     return $true
-
-}
-
-function Assert-VSO7PerAppGraphicsOwnershipAvailableVSO {
-
-    param([Parameter(Mandatory=$true)][string]$Executable)
-    $target=[IO.Path]::GetFullPath($Executable)
-    foreach($session in @(Get-VSO7NativeBackupSessionsVSO|Where-Object{
-        [string]$_.Status-cne'Restored'-and(@($_.Features|ForEach-Object{
-            [string]$_
-        })-icontains'V7GP-PERAPP')
-    })){
-
-        $same=@($session.Entries|Where-Object{
-            [string]$_.Type-ieq'RegistryValue'-and[string]$_.Primitive-ieq'GraphicsCompositeToken'-and[string]$_.Path-ieq[string]$script:VSO7GraphicsUserPreferencePath-and-not[string]::IsNullOrWhiteSpace([string]$_.Name)-and[IO.Path]::GetFullPath([string]$_.Name)-ieq$target
-        })
-        if($same.Count-gt0){
-            throw ('Ya existe ownership Graphics per-app activo para este ejecutable: {0}.'-f$target)
-        }
-
-    }
-    return $true
-
 }
 
 function Invoke-VSO7RecommendedPreflightVSO {
@@ -12234,45 +12237,7 @@ function Invoke-VSO7RecommendedPreflightVSO {
     param([Parameter(Mandatory=$true)][string[]]$FeatureIds)
     $catalog=@(Get-VSO7FeatureCatalogVSO)
     [void](Assert-VSO7NativeFeatureSelectionVSO -Requested $FeatureIds -Catalog $catalog)
-    # A recommended run does not layer ownership over an unresolved/active native run
-    # touching the same FeatureId. Restore/review that run first so rollback remains obvious.
-    $overlap=@()
-    $knownFeatureIds=@($catalog|ForEach-Object{
-        [string]$_.FeatureId
-    })
-    $knownOwnershipIds=@($knownFeatureIds)+@(Get-VSO7KnownInternalNativeOwnershipIdsVSO)
-    foreach($existing in @(Get-VSO7NativeBackupSessionsVSO|Where-Object{
-        [string]$_.Status-notin@('Restored')
-    })){
-
-        $ownedFeatureIds=@($existing.Features|ForEach-Object{
-            [string]$_
-        }|Where-Object{
-            Test-VSO7NativeFeatureOwnsActiveTargetVSO -Session $existing -FeatureId ([string]$_)
-        })
-        $unknownOwnership=@($ownedFeatureIds|Where-Object{
-            $knownOwnershipIds-cnotcontains[string]$_
-        })
-        if($unknownOwnership.Count-gt0){
-            throw ('Recovery nativo activo contiene ownership que esta R44 no puede mapear de forma fiable: '+($unknownOwnership-join', ')+'. Restaura o revisa esa sesion antes de una nueva optimizacion recomendada.')
-        }
-        $shared=@($FeatureIds|Where-Object{
-            $ownedFeatureIds-contains[string]$_
-        })
-        if($shared.Count-gt0){
-            $overlap+=[pscustomobject]@{
-                CreatedAt=[string]$existing.CreatedAt;
-                Status=[string]$existing.Status;
-                Features=$shared
-            }
-        }
-
-    }
-    if($overlap.Count-gt0){
-        throw ('Existe Recovery nativo activo sobre feature(s) seleccionadas: '+(@($overlap|ForEach-Object{
-            @($_.Features)
-        })-join', ')+'. Restaura o revisa ese ownership antes de una nueva optimizacion recomendada.')
-    }
+    [void](Assert-VSO7NativeOwnershipAvailableVSO -Requested $FeatureIds -Catalog $catalog)
     $baselines=New-Object System.Collections.Generic.List[object]
     foreach($id in @($FeatureIds|Sort-Object)){
 
@@ -19457,6 +19422,17 @@ function Invoke-ApplyExtremeSelection {
 
     $steps=New-Object 'Collections.Generic.List[object]';$okCount=0;$failCount=0;$rollbackStatus='NotApplicable';$finalizeFailed=$false
     try{
+        if(-not$buildAuthorization.Validated){
+            if($buildAuthorization.Build-gt0){
+                $buildLabel=[string]$buildAuthorization.Build
+                $buildNotice=(Get-VSO7ConsoleTextVSO -Es 'La build {0} de Windows aún no está validada por VSO7. La última build validada es la {1}.' -En 'VSO7 has yet to validate Windows build {0}. The last validated build is {1}.') -f $buildLabel,$script:ValidatedBuildMax
+            }else{
+                $buildLabel=Get-VSO7ConsoleTextVSO -Es 'desconocida' -En 'unknown'
+                $buildNotice=Get-VSO7ConsoleTextVSO -Es 'No se pudo identificar la build de Windows.' -En 'VSO7 could not identify the Windows build.'
+            }
+            Write-VSOHost $buildNotice -ForegroundColor Yellow
+            $buildAudit=Get-VSO7ConsoleTextVSO -Es 'Aplicación en la build {0} de Windows sin validar (validada hasta {1}, authorization={2}, tweak={3}, risk={4}).' -En 'Extreme.Apply on unvalidated Windows build {0} (validated up to {1}, authorization={2}, tweak={3}, risk={4}).'
+        }
         foreach($tweak in $items){
             Write-VSOHost '';Write-VSOHost (">> {0}" -f$tweak.Name) -ForegroundColor Cyan
             $step=[ordered]@{Id=[string]$tweak.Id;Name=[string]$tweak.Name;Status='Pending';Applied=$false;Rollback='NotApplicable';Error=''}
@@ -19482,8 +19458,7 @@ function Invoke-ApplyExtremeSelection {
             try{
                 Start-PendingExtremeTweakVSO -Tweak $tweak
                 if(-not$buildAuthorization.Validated){
-                    $buildLabel=if($buildAuthorization.Build-gt0){[string]$buildAuthorization.Build}else{'Unknown'}
-                    Write-VSO7Log ('Extreme.Apply on unvalidated Windows build {0} (validated up to {1}, authorization={2}, tweak={3}, risk={4}).' -f $buildLabel,$script:ValidatedBuildMax,$buildAuthorization.Authorization,$tweak.Id,$tweak.Risk) 'WARN'
+                    Write-VSO7Log ($buildAudit -f $buildLabel,$script:ValidatedBuildMax,$buildAuthorization.Authorization,$tweak.Id,$tweak.Risk) 'WARN' -FileOnly
                 }
                 Invoke-VSOTweak -Tweak $tweak
                 Complete-AppliedExtremeTweakVSO -Tweak $tweak
@@ -20190,6 +20165,23 @@ function ConvertTo-VSO7NativeBackupSessionPersistObjectVSO {
         $ordered[$name]=$Session.$name
 
     }
+    if(-not$LegacyShape-and[int]$Session.ProducerRevision-ge27){
+        $originals=New-Object 'Collections.Generic.List[object]'
+        $history=New-Object 'Collections.Generic.List[object]'
+        $position=0
+        foreach($entry in $Session.Entries){
+            if($entry.PreviousTargets){
+                $history.Add([pscustomobject]@{Position=$position;Change=$entry})
+            }else{
+                $originals.Add($entry)
+            }
+            $position++
+        }
+        if($history.Count){
+            $ordered.Entries=$originals.ToArray()
+            $ordered.TargetHistory=$history.ToArray()
+        }
+    }
     return [pscustomobject]$ordered
 
 }
@@ -20201,14 +20193,198 @@ function Save-VSO7NativeBackupSessionVSO {
     $tmp=$path+'.tmp'
     # Schema 2 anterior a R24 no tenia ProducerRevision. Preserva esa ausencia:
     # serializar null convertiría un journal historico valido en invalido al reabrirlo.
-    ConvertTo-VSO7NativeBackupSessionPersistObjectVSO -Session $Session|ConvertTo-Json -Depth 14|Set-Content -LiteralPath $tmp -Encoding UTF8 -Force -ErrorAction Stop
+    ConvertTo-VSO7NativeBackupSessionPersistObjectVSO -Session $Session|ConvertTo-Json -Depth 16|Set-Content -LiteralPath $tmp -Encoding UTF8 -Force -ErrorAction Stop
     [void](Commit-VSO7AtomicFileVSO -SourcePath $tmp -DestinationPath $path)
 
 }
 
+function Get-VSO7NativeSessionIdVSO {
+    param([Parameter(Mandatory=$true)]$Session)
+    return [IO.Path]::GetFileName(([string]$Session.Directory).TrimEnd([char[]]@('\','/')))
+}
+
+function Get-VSO7NativeRecoveryOrderVSO {
+    param([array]$Sessions=@())
+
+    $active=@{}
+    $predecessors=@{}
+    $dependents=@{}
+    foreach($session in @($Sessions|Where-Object Status -ne 'Restored')){
+        $id=Get-VSO7NativeSessionIdVSO -Session $session
+        if([string]::IsNullOrWhiteSpace($id)-or$active.ContainsKey($id)){
+            throw 'Recovery nativo no puede distinguir los identificadores de las sesiones activas.'
+        }
+        $active[$id]=$session
+        $dependents[$id]=0
+    }
+    $nextByTarget=@{}
+    foreach($id in $active.Keys){
+        $parents=@{}
+        foreach($entry in $active[$id].Entries){
+            foreach($link in @($entry.PreviousTargets|Where-Object {$null-ne$_})){
+                $parentId=[string]$link.SessionId
+                if($parentId-ieq$id-or-not$active.ContainsKey($parentId)){
+                    throw ('Recovery nativo contiene una dependencia ausente o ya restaurada: {0}.'-f$parentId)
+                }
+                $parent=@($active[$parentId].Entries|Where-Object Key -eq ([string]$link.Key))
+                if($parent.Count-ne1-or@(Get-VSO7NativeEntryTargetClaimsVSO -Entry $parent[0])-inotcontains[string]$link.Claim){
+                    throw ('Recovery nativo no encuentra el target respaldado por la sesion {0}.'-f$parentId)
+                }
+                $identity=$parentId+'|'+[string]$link.Claim
+                if($nextByTarget.ContainsKey($identity)){
+                    throw ('Recovery nativo detecto dos modificaciones posteriores para el mismo respaldo: {0}.'-f$link.Claim)
+                }
+                $nextByTarget[$identity]=$true
+                $parents[$parentId]=$true
+            }
+        }
+        $predecessors[$id]=@($parents.Keys)
+        foreach($parentId in $parents.Keys){$dependents[$parentId]++}
+    }
+
+    $remaining=@($active.Values|Sort-Object CreatedAt,Directory -Descending)
+    $ordered=New-Object 'Collections.Generic.List[object]'
+    while($remaining.Count){
+        $ready=@($remaining|Where-Object {$dependents[(Get-VSO7NativeSessionIdVSO -Session $_)]-eq0})
+        if(-not$ready.Count){throw 'Recovery nativo detecto un ciclo entre sesiones que comparten targets.'}
+        foreach($session in $ready){
+            $id=Get-VSO7NativeSessionIdVSO -Session $session
+            $ordered.Add($session)
+            $dependents[$id]=-1
+            foreach($parentId in $predecessors[$id]){$dependents[$parentId]--}
+        }
+        $remaining=@($remaining|Where-Object {$dependents[(Get-VSO7NativeSessionIdVSO -Session $_)]-ge0})
+    }
+    return $ordered.ToArray()
+}
+
+function Get-VSO7NativeActiveTargetIndexVSO {
+    param([array]$Sessions=@())
+
+    $targets=@{}
+    foreach($session in @(Get-VSO7NativeRecoveryOrderVSO -Sessions $Sessions)){
+        $sessionId=Get-VSO7NativeSessionIdVSO -Session $session
+        foreach($entry in $session.Entries){
+            foreach($claim in @(Get-VSO7NativeEntryTargetClaimsVSO -Entry $entry)){
+                if(-not$targets.ContainsKey($claim)){$targets[$claim]=New-Object 'Collections.Generic.List[object]'}
+                $targets[$claim].Add([pscustomobject]@{SessionId=$sessionId;Schema=$session.Schema;Entry=$entry})
+            }
+        }
+    }
+    foreach($claim in @($targets.Keys)){
+        $covered=@{}
+        foreach($owner in $targets[$claim]){
+            foreach($link in @($owner.Entry.PreviousTargets|Where-Object Claim -eq $claim)){
+                $covered[[string]$link.SessionId]=$true
+            }
+        }
+        $targets[$claim]=@($targets[$claim]|Where-Object {-not$covered.ContainsKey($_.SessionId)})
+    }
+    return $targets
+}
+
+function Test-VSO7NativePreviousTargetStateVSO {
+    param([Parameter(Mandatory=$true)]$Entry,[Parameter(Mandatory=$true)]$Previous,[Parameter(Mandatory=$true)][string]$Claim)
+
+    if([string]$Previous.Status-cne'Applied'){return $false}
+    # Identity matters as well as a matching value when an adapter has been replaced.
+    if($Previous.PnPDeviceID-and[string]$Previous.PnPDeviceID-ine[string]$Entry.PnPDeviceID){return $false}
+    if($Previous.InterfaceDescription-and[string]$Previous.InterfaceDescription-ine[string]$Entry.InterfaceDescription){return $false}
+    switch([string]$Previous.Type){
+        'RegistryValue' {
+            if($Previous.AppliedExists-isnot[bool]){return $false}
+            if([string]$Previous.Primitive-eq'GraphicsCompositeToken'-and[string]$Entry.Primitive-eq'GraphicsCompositeToken'){
+                $token=[string]$Previous.TokenKey
+                $previousToken=Get-VSO7GraphicsCompositeTokenStateVSO -Raw ([string]$Previous.AppliedValue) -Key $token
+                $currentToken=Get-VSO7GraphicsCompositeTokenStateVSO -Raw ([string]$Entry.Value) -Key $token
+                return ($previousToken.Present-eq$currentToken.Present-and[string]$previousToken.Value-ceq[string]$currentToken.Value-and(-not$Entry.Exists-or$Entry.Kind-in@('String','ExpandString')))
+            }
+            $applied=[pscustomobject]@{Exists=$Previous.AppliedExists;Kind=$Previous.AppliedKind;Value=$Previous.AppliedValue}
+            return (Test-VSO7NativeRegistrySnapshotEqualVSO -A $Entry -B $applied)
+        }
+        'RegistryKey' {return ($Previous.AppliedExists-is[bool]-and-not$Previous.AppliedExists-and-not$Entry.Exists)}
+        'PowerSetting' {
+            $side=if($Claim.EndsWith('|AC')){'AC'}else{'DC'}
+            $applied=$Previous.('Applied'+$side)
+            return ($null-ne$applied-and[int]$Entry.$side-eq[int]$applied)
+        }
+        'OptionalFeature' {
+            return (-not[string]::IsNullOrWhiteSpace([string]$Previous.AppliedState)-and(Test-VSO7NativeOptionalFeatureAppliedOwnedVSO -CurrentState ([string]$Entry.State) -RecordedAppliedState ([string]$Previous.AppliedState)))
+        }
+        'NetAdapterRss' {return ($Previous.AppliedEnabled-is[bool]-and$Entry.Enabled-eq$Previous.AppliedEnabled)}
+        'NetAdapterAdvancedProperty' {
+            return ($null-ne$Previous.AppliedValue-and(Test-VSO7StringSequenceEqualVSO -A $Entry.RegistryValue -B $Previous.AppliedValue))
+        }
+        'ScheduledTaskState' {
+            return ($Previous.AppliedEnabled-is[bool]-and$Entry.Enabled-eq$Previous.AppliedEnabled-and[string]$Entry.BaselineDefinitionSha256-ceq[string]$Previous.AppliedDefinitionSha256-and[string]$Entry.BaselineDefinitionCoreSha256-ceq[string]$Previous.AppliedDefinitionCoreSha256)
+        }
+        'NetTcpCimSetting' {
+            return ($null-ne$Previous.AppliedValue-and[string]$Entry.Value-ceq[string]$Previous.AppliedValue-and($Entry.Type-ine'NetTcpCimSetting'-or($null-ne$Previous.AppliedRawValue-and[int]$Entry.RawValue-eq[int]$Previous.AppliedRawValue)))
+        }
+        'FsutilNtfsTrim' {return ($null-ne$Previous.AppliedDisabled-and[int]$Entry.Disabled-eq[int]$Previous.AppliedDisabled)}
+        default {return ($null-ne$Previous.AppliedValue-and[string]$Entry.Value-ceq[string]$Previous.AppliedValue)}
+    }
+}
+
+function Add-VSO7NativePreviousTargetsVSO {
+    param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)]$Entry,[string[]]$Claims=@())
+
+    $links=@($Entry.PreviousTargets|Where-Object {$null-ne$_})
+    foreach($claim in $Claims){
+        if(@($links|Where-Object Claim -eq $claim).Count){continue}
+        if($claim.StartsWith('REGKEY|')-or$claim.StartsWith('REG|')){
+            foreach($active in $Session.ActiveTargets.Keys){
+                if($claim-ine$active-and(Test-VSO7NativeTargetClaimOverlapVSO -A $claim -B $active)){
+                    throw ('El target {0} solapa una subrama respaldada con un alcance de restauracion distinto: {1}.'-f$claim,$active)
+                }
+            }
+        }
+        if($claim.StartsWith('RSS|')-and$Session.ActiveTargets.ContainsKey('RSS|*')){
+            foreach($legacy in @($Session.ActiveTargets['RSS|*'])){
+                if(-not$legacy.Entry.InterfaceDescription-or$legacy.Entry.InterfaceDescription-ieq$Entry.InterfaceDescription){
+                    throw ('No se puede asociar {0} de forma fiable con el respaldo RSS antiguo.'-f$claim)
+                }
+            }
+        }
+        $owners=@($Session.ActiveTargets[$claim]|Where-Object {$null-ne$_})
+        if(-not$owners.Count){continue}
+        if($owners.Count-ne1-or[int]$owners[0].Schema-lt2-or-not(Test-VSO7NativePreviousTargetStateVSO -Entry $Entry -Previous $owners[0].Entry -Claim $claim)){
+            throw ('No se pudo reutilizar el respaldo de {0}: estado externo, transaccion pendiente u origen ambiguo.'-f$claim)
+        }
+        $owner=$owners[0]
+        $links+=,[pscustomobject]@{Claim=$claim;SessionId=$owner.SessionId;Key=[string]$owner.Entry.Key}
+    }
+    if($links.Count){$Entry|Add-Member -NotePropertyName PreviousTargets -NotePropertyValue $links -Force}
+}
+
+function Add-VSO7NativeJournalEntryVSO {
+    param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)]$Entry)
+
+    if(@($Session.Entries).Count-ge4096){throw 'Recovery nativo alcanzo su limite de entradas antes de modificar el siguiente target.'}
+    $claims=@(Get-VSO7NativeEntryTargetClaimsVSO -Entry $Entry)
+    foreach($old in $Session.Entries){
+        foreach($existing in @(Get-VSO7NativeEntryTargetClaimsVSO -Entry $old)){
+            foreach($claim in $claims){
+                if(Test-VSO7NativeTargetClaimOverlapVSO -A $claim -B $existing){
+                    throw ('El lote contiene mutaciones solapadas sobre el target {0}.'-f$claim)
+                }
+            }
+        }
+    }
+    # Later entries are reversible transitions from the prior applied value. The
+    # referenced original journal remains intact, including its initial snapshot.
+    Add-VSO7NativePreviousTargetsVSO -Session $Session -Entry $Entry -Claims $claims
+    $Session.Entries+=,$Entry
+    Save-VSO7NativeBackupSessionVSO -Session $Session
+    $Session.MutationCount++
+    return $Entry
+}
+
 function New-VSO7NativeBackupSessionVSO {
 
-    param([string[]]$Features=@(),[string]$BatchKind='',[string]$BatchId='',[string]$BatchObjective='',[object[]]$PreflightBaselines=@())
+    param([string[]]$Features=@(),[string]$BatchKind='',[string]$BatchId='',[string]$BatchObjective='',[object[]]$PreflightBaselines=@(),[AllowNull()][array]$ActiveSessions=$null)
+    if($null-eq$ActiveSessions){$ActiveSessions=@(Get-VSO7NativeBackupSessionsVSO)}
+    $activeTargets=Get-VSO7NativeActiveTargetIndexVSO -Sessions $ActiveSessions
     $root=Get-VSO7NativeBackupRootVSO
     $stamp=(Get-Date -Format 'yyyyMMdd_HHmmss_fff')
     $dir=$null
@@ -20239,6 +20415,8 @@ function New-VSO7NativeBackupSessionVSO {
         PreflightBaselines=@($PreflightBaselines);
         FeatureResults=@();
         Entries=@();
+        ActiveTargets=$activeTargets;
+        MutationCount=0;
         Directory=$dir
     }
     Save-VSO7NativeBackupSessionVSO -Session $session
@@ -20397,9 +20575,7 @@ function Add-VSO7NativeValueBackupVSO {
             $entry|Add-Member -NotePropertyName ([string]$metadataKey) -NotePropertyValue $JournalMetadata[$metadataKey] -Force
         }
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -20542,9 +20718,7 @@ function Add-VSO7NativeKeyBackupVSO {
         AppliedExists=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -20659,9 +20833,7 @@ function Add-VSO7NativeOptionalFeatureBackupVSO {
         AppliedState=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -20850,9 +21022,7 @@ function Add-VSO7NativePowerSettingBackupVSO {
         AppliedDC=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -20880,6 +21050,9 @@ function Invoke-VSO7NativePowerSettingOperationVSO {
     if(-not$requestedAC-and-not$requestedDC){
         throw 'Operacion PowerSetting no modifica AC ni DC.'
     }
+    $requestedAC=$requestedAC-and$targetAC-ne$before.AC
+    $requestedDC=$requestedDC-and$targetDC-ne$before.DC
+    if(-not$requestedAC-and-not$requestedDC){return}
     $key=('power|'+$before.SchemeGuid+'|'+$sub+'|'+$setting).ToLowerInvariant()
     $existing=@($Session.Entries|Where-Object{
         [string]$_.Key-ceq$key
@@ -20890,7 +21063,7 @@ function Invoke-VSO7NativePowerSettingOperationVSO {
 
     }else{
 
-        $entry=$existing[0]
+        $entry=$existing[0].PSObject.Copy()
         $oldOwnAC=[bool]$entry.OwnsAC;
         $oldOwnDC=[bool]$entry.OwnsDC
         if($requestedAC-and$oldOwnAC-and[int]$entry.IntendedAC-ne$targetAC){
@@ -20899,39 +21072,39 @@ function Invoke-VSO7NativePowerSettingOperationVSO {
         if($requestedDC-and$oldOwnDC-and[int]$entry.IntendedDC-ne$targetDC){
             throw 'PowerSetting duplicado intenta un valor DC incompatible dentro del lote.'
         }
-        $expectedAC=if($oldOwnAC){
-            [int]$entry.IntendedAC
-        }else{
-            [int]$entry.AC
-        }
-        $expectedDC=if($oldOwnDC){
-            [int]$entry.IntendedDC
-        }else{
-            [int]$entry.DC
-        }
-        if($before.SchemeGuid-ine[string]$entry.SchemeGuid-or$before.AC-ne$expectedAC-or$before.DC-ne$expectedDC){
+        if($before.SchemeGuid-ine[string]$entry.SchemeGuid-or($oldOwnAC-and$before.AC-ne$entry.AppliedAC)-or($oldOwnDC-and$before.DC-ne$entry.AppliedDC)){
             throw 'PowerSetting compartido cambio entre operaciones del lote.'
         }
         if($requestedAC){
+            if(-not$oldOwnAC){$entry.AC=$before.AC; $entry.AppliedAC=$null}
             $entry.IntendedAC=$targetAC;
             $entry.OwnsAC=$true
         }
         if($requestedDC){
+            if(-not$oldOwnDC){$entry.DC=$before.DC; $entry.AppliedDC=$null}
             $entry.IntendedDC=$targetDC;
             $entry.OwnsDC=$true
         }
+        $newClaims=@(Get-VSO7NativeEntryTargetClaimsVSO -Entry $entry|Where-Object {
+            ($requestedAC-and-not$oldOwnAC-and$_.EndsWith('|AC'))-or($requestedDC-and-not$oldOwnDC-and$_.EndsWith('|DC'))
+        })
+        Add-VSO7NativePreviousTargetsVSO -Session $Session -Entry $entry -Claims $newClaims
+        $entry.Status='Pending'
+        $index=[array]::IndexOf($Session.Entries,$existing[0])
+        $Session.Entries[$index]=$entry
         Save-VSO7NativeBackupSessionVSO -Session $Session
+        $Session.MutationCount++
 
     }
     $finalAC=if([bool]$entry.OwnsAC){
         [int]$entry.IntendedAC
     }else{
-        [int]$entry.AC
+        [int]$before.AC
     }
     $finalDC=if([bool]$entry.OwnsDC){
         [int]$entry.IntendedDC
     }else{
-        [int]$entry.DC
+        [int]$before.DC
     }
     $subGuid=Get-PowerAliasGuidVSO -Alias $sub;
     $settingGuid=Get-PowerAliasGuidVSO -Alias $setting
@@ -21118,9 +21291,7 @@ function Add-VSO7NativeRssBackupVSO {
         AppliedEnabled=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -21320,9 +21491,7 @@ function Add-VSO7NativeAdapterPropertyBackupVSO {
         AppliedValue=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -21417,6 +21586,7 @@ function Invoke-VSO7NativeAdapterAdvancedOperationVSO {
                 throw ('La propiedad NIC no coincide despues del reinicio: {0}/{1}'-f$entry.InterfaceDescription,$entry.RegistryKeyword)
             }
             $entry.AppliedValue=@($after.RegistryValue);
+            $entry|Add-Member -NotePropertyName AppliedDisplayValue -NotePropertyValue ([string]$after.DisplayValue) -Force
             $entry.Status='Applied';
             Save-VSO7NativeBackupSessionVSO -Session $Session
 
@@ -21518,9 +21688,7 @@ function Add-VSO7NativeGlobalOffloadBackupVSO {
         Status='Pending'
 
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -21544,6 +21712,7 @@ function Invoke-VSO7NativeGlobalOffloadOperationVSO {
     }
     $property=[string]$Operation.Property
     $desired=[string]$Operation.Value
+    if((Get-VSO7GlobalOffloadStateVSO -Property $property)-ceq$desired){return}
     $entry=Add-VSO7NativeGlobalOffloadBackupVSO -Session $Session -Property $property -IntendedValue $desired
     $before=Get-VSO7GlobalOffloadStateVSO -Property $property
     if($before-cne[string]$entry.Value){
@@ -21635,9 +21804,7 @@ function Add-VSO7NativeTcpSettingBackupVSO {
         Status='Pending'
 
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -21710,6 +21877,9 @@ function Invoke-VSO7NativeTcpSettingOperationVSO {
     $changes=@()
     foreach($target in $targets){
 
+        if($property-ieq'Timestamps'-and[string]$target.Value-notin@('Disabled','Enabled')){
+            throw 'El valor previo de TCP Timestamps requiere el motor CIM para poder restaurarlo.'
+        }
         $entry=Add-VSO7NativeTcpSettingBackupVSO -Session $Session -Target $target -IntendedValue $desired
         $changes+=[pscustomobject]@{
             Entry=$entry
@@ -21858,9 +22028,7 @@ function Add-VSO7NativeTcpTimestampCimBackupVSO {
         Status='Pending'
 
     }
-    $Session.Entries+=,$entry;
-    Save-VSO7NativeBackupSessionVSO -Session $Session;
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -22041,9 +22209,7 @@ function Add-VSO7NativeFsutilTrimBackupVSO {
         Status='Pending'
 
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -22053,6 +22219,9 @@ function Invoke-VSO7NativeFsutilTrimOperationVSO {
     if([string]$Operation.Action-ine'EnableNtfsTrim'){
         throw ('Operacion FsutilTrim desconocida: {0}'-f$Operation.Action)
     }
+    $initial=Get-VSO7FsutilTrimStateVSO
+    if([int]$initial.NtfsDisabled-eq0){return}
+    if([int]$initial.ReFsVolumeCount-ne0){throw 'VSO7 no usa el switch global de TRIM mientras haya volumenes ReFS.'}
     $entry=Add-VSO7NativeFsutilTrimBackupVSO -Session $Session -IntendedDisabled 0
     $before=Get-VSO7FsutilTrimStateVSO
     if([int]$before.ReFsVolumeCount-ne0){
@@ -22148,9 +22317,7 @@ function Add-VSO7NativeScheduledTaskBackupVSO {
         AppliedDefinitionCoreSha256=$null;
         Status='Pending'
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -22176,6 +22343,7 @@ function Invoke-VSO7NativeScheduledTaskOperationVSO {
     $desired=($action-ieq'EnableTask')
     $path=[string]$Operation.TaskPath;
     $name=[string]$Operation.TaskName
+    if([bool](Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name).Enabled-eq$desired){return}
     $entry=Add-VSO7NativeScheduledTaskBackupVSO -Session $Session -TaskPath $path -TaskName $name -IntendedEnabled $desired
     $before=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name
     if([bool]$before.Enabled-ne[bool]$entry.Enabled-or[string]$before.DefinitionSha256-cne[string]$entry.BaselineDefinitionSha256-or[string]$before.DefinitionCoreSha256-cne[string]$entry.BaselineDefinitionCoreSha256){
@@ -22185,9 +22353,10 @@ function Invoke-VSO7NativeScheduledTaskOperationVSO {
         Set-VSO7ScheduledTaskEnabledVSO -TaskPath $path -TaskName $name -Enabled $desired
     }
     $after=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name
-    if([bool]$after.Enabled-ne$desired){
-        throw 'No se verifico el estado de la tarea programada.'
+    if([bool]$after.Enabled-ne$desired-or[string]$after.DefinitionCoreSha256-cne[string]$entry.BaselineDefinitionCoreSha256){
+        throw 'No se verifico el estado de la tarea programada o cambio su definicion durante la aplicacion.'
     }
+    $entry|Add-Member -NotePropertyName AppliedTaskState -NotePropertyValue ([string]$after.State) -Force
     $entry.AppliedEnabled=[bool]$after.Enabled;
     $entry.AppliedDefinitionSha256=[string]$after.DefinitionSha256;
     $entry.AppliedDefinitionCoreSha256=[string]$after.DefinitionCoreSha256;
@@ -22301,9 +22470,7 @@ function Add-VSO7NativeNetAdapterPowerBackupVSO {
         Status='Pending'
 
     }
-    $Session.Entries+=,$entry
-    Save-VSO7NativeBackupSessionVSO -Session $Session
-    return $entry
+    return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
 
 }
 
@@ -25619,7 +25786,6 @@ function Invoke-VSO7PerAppGraphicsChoiceVSO {
 
     param([Parameter(Mandatory=$true)][string]$Executable,[Parameter(Mandatory=$true)][ValidateSet('GpuWindows','GpuSaving','GpuHigh','WindowedOn','WindowedOff','ResetGpu','ResetWindowed')][string]$Choice)
     $exe=Get-VSO7GraphicsExecutablePathVSO -InputPath $Executable
-    [void](Assert-VSO7PerAppGraphicsOwnershipAvailableVSO -Executable $exe)
     $session=New-VSO7NativeBackupSessionVSO -Features @('V7GP-PERAPP')
     try{
 
@@ -25648,7 +25814,7 @@ function Invoke-VSO7PerAppGraphicsChoiceVSO {
             }
 
         }
-        $session.Status='Applied';
+        $session.Status=if(@($session.Entries).Count){'Applied'}else{'Restored'};
         Save-VSO7NativeBackupSessionVSO -Session $session;
         return $true
 
@@ -25986,7 +26152,11 @@ function Show-VSO7GraphicsMenuVSO {
 function Enable-VSO7NativeOptionalFeatureVSO {
 
     param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)][string]$Name)
+    $before=(Dism\Get-WindowsOptionalFeature -Online -FeatureName $Name -ErrorAction Stop).State.ToString()
+    if((Get-VSO7NativeOptionalFeatureStateClassVSO -State $before)-in@('Enabled','EnablePending')){return}
     $entry=Add-VSO7NativeOptionalFeatureBackupVSO -Session $Session -Name $Name -IntendedState 'Enabled'
+    $current=(Dism\Get-WindowsOptionalFeature -Online -FeatureName $Name -ErrorAction Stop).State.ToString()
+    if($current-cne[string]$entry.State){throw ('Optional Feature {0} cambio antes de habilitarla.'-f$Name)}
     Dism\Enable-WindowsOptionalFeature -Online -FeatureName $Name -NoRestart -ErrorAction Stop|Out-Null
     $after=(Dism\Get-WindowsOptionalFeature -Online -FeatureName $Name -ErrorAction Stop).State.ToString()
     $afterClass=Get-VSO7NativeOptionalFeatureStateClassVSO -State $after
@@ -26200,8 +26370,9 @@ function Invoke-VSO7NativeTweaksVSO {
         $catalog=@(Get-VSO7FeatureCatalogVSO);
         [void](Assert-VSO7NativeFeatureSelectionVSO -Requested $requested -Catalog $catalog -AllowSpecializedChoice:$AllowSpecializedChoice)
         [void](Assert-VSO7NativeBatchTargetClaimsVSO -FeatureIds $requested -Definitions $defs)
-        [void](Assert-VSO7NativeOwnershipAvailableVSO -Requested $requested -Catalog $catalog -Definitions $defs)
-        $session=New-VSO7NativeBackupSessionVSO -Features $requested -BatchKind $BatchKind -BatchId $BatchId -BatchObjective $BatchObjective -PreflightBaselines $PreflightBaselines;
+        $activeSessions=@(Get-VSO7NativeBackupSessionsVSO)
+        [void](Assert-VSO7NativeOwnershipAvailableVSO -Requested $requested -Catalog $catalog -Definitions $defs -ActiveSessions $activeSessions)
+        $session=New-VSO7NativeBackupSessionVSO -Features $requested -BatchKind $BatchKind -BatchId $BatchId -BatchObjective $BatchObjective -PreflightBaselines $PreflightBaselines -ActiveSessions $activeSessions;
         $ok=$true
         try{
 
@@ -26241,12 +26412,12 @@ function Invoke-VSO7NativeTweaksVSO {
                             throw ('Falta baseline global preflight para {0}.'-f$featureId)
                         }
                     $current=Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId $featureId
-                    if([string]$current.Hash-cne[string]$expected[0].Hash){
+                    if(-not(Test-VSO7NativeFeaturePreflightMatchVSO -Expected $expected[0] -Current $current -Applied @($session.Entries))){
                             throw ('El baseline de {0} cambio despues del preflight global; se aborta para no aplicar sobre estado distinto.'-f$featureId)
                         }
 
                     }
-                $entriesBefore=@($session.Entries).Count
+                $entriesBefore=@($session.Entries).Count; $mutationsBefore=$session.MutationCount
                 switch([string]$def[0].Mode){
 
                     'Registry' {
@@ -26310,7 +26481,7 @@ function Invoke-VSO7NativeTweaksVSO {
 
                     }
                 $entriesAfter=@($session.Entries).Count
-                if($entriesAfter-eq$entriesBefore){
+                if($entriesAfter-eq$entriesBefore-and$session.MutationCount-eq$mutationsBefore){
                         $featureResult.Status='NoChange';
                         $session.Features=@($session.Features|Where-Object{
                             [string]$_-cne[string]$featureId
@@ -27084,7 +27255,7 @@ function ConvertTo-VSO7ValidatedNativeBackupSessionVSO {
     }
     if($schema-lt2){
 
-        $modernSessionMarkers=@('BatchKind','BatchId','BatchObjective','PreflightBaselines','FeatureResults')|Where-Object{
+        $modernSessionMarkers=@('BatchKind','BatchId','BatchObjective','PreflightBaselines','FeatureResults','TargetHistory')|Where-Object{
             $properties-contains$_
         }
         $modernEntryMarkers=@($Object.Entries|Where-Object{
@@ -27114,6 +27285,33 @@ function ConvertTo-VSO7ValidatedNativeBackupSessionVSO {
             $producerRevision=[Nullable[int]]$producerInt
 
         }
+        if($properties-contains'TargetHistory'){
+            if([int]$producerRevision-lt27-or$Object.TargetHistory-isnot[array]-or-not$Object.TargetHistory.Count-or($entries.Count+$Object.TargetHistory.Count)-gt4096){
+                throw 'Recovery nativo contiene TargetHistory invalido.'
+            }
+            $total=$entries.Count+$Object.TargetHistory.Count
+            $ordered=New-Object object[] $total
+            foreach($record in $Object.TargetHistory){
+                if($null-eq$record-or-not(Test-VSO7JsonInteger -Value $record.Position -Min 0 -Max ($total-1))-or$null-eq$record.Change-or-not$record.Change.PreviousTargets-or$null-ne$ordered[[int]$record.Position]){
+                    throw 'Recovery nativo contiene una posicion o modificacion de historial invalida.'
+                }
+                $ordered[[int]$record.Position]=$record.Change
+            }
+            $originalIndex=0
+            for($position=0;$position-lt$total;$position++){
+                if($null-ne$ordered[$position]){continue}
+                if($entries[$originalIndex].PSObject.Properties.Name-contains'PreviousTargets'){
+                    throw 'Recovery nativo contiene una modificacion fuera de TargetHistory.'
+                }
+                $ordered[$position]=$entries[$originalIndex++]
+            }
+            $entries=$ordered
+            $Object.Entries=$entries
+            $Object.PSObject.Properties.Remove('TargetHistory')
+        }
+        if($properties-notcontains'TargetHistory'-and@($entries|Where-Object {$_.PSObject.Properties.Name-contains'PreviousTargets'}).Count){
+            throw 'Recovery nativo contiene una modificacion fuera de TargetHistory.'
+        }
         $seenEntryKeys=@{}
         foreach($entry in $entries){
 
@@ -27125,6 +27323,19 @@ function ConvertTo-VSO7ValidatedNativeBackupSessionVSO {
             }
             $seenEntryKeys[$identity]=$true
             [void](Assert-VSO7NativeBackupEntrySemanticsVSO -Entry $entry -FeatureIds @($features))
+            if($entry.PSObject.Properties.Name-contains'PreviousTargets'){
+                if([int]$producerRevision-lt27-or$entry.PreviousTargets-isnot[array]-or-not$entry.PreviousTargets.Count){
+                    throw 'Recovery nativo contiene un historial de targets incompatible con el journal.'
+                }
+                $claims=@(Get-VSO7NativeEntryTargetClaimsVSO -Entry $entry)
+                $seenClaims=@{}
+                foreach($link in $entry.PreviousTargets){
+                    if($null-eq$link-or$link.SessionId-isnot[string]-or$link.SessionId-notmatch'^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'-or$link.Key-isnot[string]-or[string]::IsNullOrWhiteSpace($link.Key)-or$link.Claim-isnot[string]-or$claims-inotcontains$link.Claim-or$seenClaims.ContainsKey($link.Claim)){
+                        throw 'Recovery nativo contiene una referencia de target duplicada o invalida.'
+                    }
+                    $seenClaims[$link.Claim]=$true
+                }
+            }
 
         }
 
@@ -27621,7 +27832,19 @@ function Restore-VSO7NativeBackupSessionVSO {
     if([string]::IsNullOrWhiteSpace([string]$Session.Directory)){
         throw 'Recovery nativo no contiene Directory de sesion valido.'
     }
-    $Session=ConvertTo-VSO7ValidatedNativeBackupSessionVSO -Object $Session -Directory ([string]$Session.Directory)
+    $sessionId=Get-VSO7NativeSessionIdVSO -Session $Session
+    $inventory=@(Get-VSO7NativeBackupSessionsVSO)
+    $current=@($inventory|Where-Object Directory -eq ([string]$Session.Directory))
+    if($current.Count-ne1){throw 'La sesion seleccionada ya no existe en el inventario de Recovery nativo.'}
+    $Session=$current[0]
+    if([string]$Session.Status-ceq'Restored'){return $true}
+    $active=@(Get-VSO7NativeRecoveryOrderVSO -Sessions $inventory)
+    foreach($dependent in $active){
+        $links=@($dependent.Entries|ForEach-Object {$_.PreviousTargets}|Where-Object SessionId -eq $sessionId)
+        if($links.Count){
+            throw ('Restaura primero la sesion posterior {0}; comparte targets con la sesion seleccionada.'-f(Get-VSO7NativeSessionIdVSO -Session $dependent))
+        }
+    }
     if(-not($Session.PSObject.Properties.Name-contains'Schema')-or[int]$Session.Schema-lt2){
         if(-not$AllowLegacyRecovery){
             throw 'Recovery Schema 1 no tiene evidencia moderna de ownership/drift y no participa en restauracion automatica.'
@@ -27629,6 +27852,14 @@ function Restore-VSO7NativeBackupSessionVSO {
         return [bool](Restore-VSO7NativeBackupSessionLegacyVSO -Session $Session -RequirePerEntryConfirmation)
     }
     $entries=@($Session.Entries);
+    $heads=Get-VSO7NativeActiveTargetIndexVSO -Sessions $active
+    foreach($entry in $entries){
+        foreach($claim in @(Get-VSO7NativeEntryTargetClaimsVSO -Entry $entry)){
+            if(@($heads[$claim]|Where-Object {$null-ne$_}).Count-gt1){
+                throw ('Recovery nativo no puede ordenar respaldos antiguos solapados para {0}.'-f$claim)
+            }
+        }
+    }
     $ok=$true
     for($i=$entries.Count-1;$i-ge0;$i--){
 
@@ -27887,7 +28118,13 @@ function Show-VSO7NativeBackupRestoreVSO {
     }
     if(Confirm-Word -Word 'RESTAURAR NATIVO' -Message ('Escribe exactamente RESTAURAR NATIVO para restaurar la sesion '+[string]$selected.CreatedAt)){
         $isLegacy=(-not($selected.PSObject.Properties.Name-contains'Schema')-or[int]$selected.Schema-lt2);
-        $ok=[bool](Restore-VSO7NativeBackupSessionVSO -Session $selected -AllowLegacyRecovery:$isLegacy);
+        try{
+            $ok=[bool](Restore-VSO7NativeBackupSessionVSO -Session $selected -AllowLegacyRecovery:$isLegacy)
+        }catch{
+            Write-VSO7Log ([string]$_.Exception.Message) 'WARN'
+            Pause-Vico
+            return
+        }
         Write-CenteredLineVSO -Text $(if($ok){
             if($script:Language-eq'en'){
                 'Native backup restored.'
@@ -29879,7 +30116,7 @@ function Invoke-VSO7RecoveryOperationR76VSO {
         'All'{
             try{[void](Assert-VSO7RevertAllOrderSafeVSO)}catch{return New-VSO7OperationOutcomeR76VSO -Operation 'Recovery.All' -Status Failed -Error ([string]$_.Exception.Message)}
             $index=0
-            foreach($nativeSession in @(Get-VSO7NativeBackupSessionsVSO|Where-Object{[string]$_.Status-ne'Restored'}|Sort-Object CreatedAt -Descending)){
+            foreach($nativeSession in @(Get-VSO7NativeRecoveryOrderVSO -Sessions @(Get-VSO7NativeBackupSessionsVSO))){
                 $index++
                 $captured=$nativeSession
                 Invoke-R76RecoveryStep -Name ('Native#'+$index) -Code { Restore-VSO7NativeBackupSessionVSO -Session $captured }
@@ -33625,7 +33862,7 @@ namespace VSO7.Interop {
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
       <TextBlock Text="VSO7" FontSize="36" FontWeight="Bold" Foreground="#E3A35D"/>
-      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.5" FontSize="14" Foreground="#BDA98D"/>
+      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.6" FontSize="14" Foreground="#BDA98D"/>
       <TextBlock Name="HomeSubtitle" Margin="0,8,0,0" Foreground="#D8C7AE" FontSize="14"/>
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel Name="Cards" Orientation="Horizontal"/></ScrollViewer>
@@ -34292,6 +34529,7 @@ function Assert-VSO7RevertAllOrderSafeVSO {
     if([int]$inventory.InvalidCount-gt0){
         throw ('Revertir TODOS detecto {0} sesion(es) nativa(s) invalidas. El ownership global es desconocido; no se toca Windows.'-f[int]$inventory.InvalidCount)
     }
+    [void](Get-VSO7NativeRecoveryOrderVSO -Sessions @($inventory.Valid))
     $overlap=@(Get-VSO7RevertAllCrossEngineOverlapVSO)
     if($overlap.Count-gt0){
 
@@ -34510,9 +34748,7 @@ function Invoke-Revert {
                     };
                     $nativeOk=$true;
                     try{
-                        foreach($nativeSession in @(Get-VSO7NativeBackupSessionsVSO|Where-Object{
-                            [string]$_.Status-ne'Restored'
-                        }|Sort-Object CreatedAt -Descending)){
+                        foreach($nativeSession in @(Get-VSO7NativeRecoveryOrderVSO -Sessions @(Get-VSO7NativeBackupSessionsVSO))){
                             if(-not(Restore-VSO7NativeBackupSessionVSO -Session $nativeSession)){
                                 $nativeOk=$false
                             }
