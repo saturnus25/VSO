@@ -21,10 +21,11 @@ $names=@(
     'Get-VSO7NativeBackupEntryExpectedKeyVSO','Assert-VSO7NativeBackupEntryShapeVSO','Assert-VSO7NativeBackupEntrySemanticsVSO',
     'Restore-VSO7NativeBackupSessionVSO','Restore-VSO7NativeRegistryValueEntryVSO','Get-VSO7RecoveryOwnershipDecisionVSO',
     'Test-VSO7RegistryKindName','Test-VSO7RegistryJsonValueShape','Test-RegistryValueEqualVSO',
-    'Test-VSO7JsonInteger','Test-VSO7JsonOptionalStringVSO',
+    'Test-VSO7JsonInteger','Test-VSO7JsonOptionalStringVSO','Test-VSO7JsonStringArrayVSO',
     'Invoke-VSO7NativePowerSettingOperationVSO','Add-VSO7NativePowerSettingBackupVSO','Restore-VSO7NativePowerEntryVSO','Test-VSO7PowerSchemeGuid',
     'Invoke-VSO7NativeGlobalOffloadOperationVSO','Add-VSO7NativeGlobalOffloadBackupVSO','Restore-VSO7NativeGlobalOffloadEntryVSO',
-    'Invoke-VSO7NativeScheduledTaskOperationVSO','Add-VSO7NativeScheduledTaskBackupVSO','Restore-VSO7NativeScheduledTaskEntryVSO'
+    'Invoke-VSO7NativeScheduledTaskOperationVSO','Add-VSO7NativeScheduledTaskBackupVSO','Restore-VSO7NativeScheduledTaskEntryVSO',
+    'Get-VSO7ScheduledTaskOperationDesiredStateVSO','Test-VSO7ScheduledTaskStoredFingerprintVSO','Get-VSO7ScheduledTaskXmlFingerprintsR76VSO'
 )
 foreach($name in $names){
     $definition=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
@@ -41,7 +42,7 @@ function Assert-Test([bool]$Condition,[string]$Message){
 # providers. The only persisted writes are journals under this temporary directory.
 $tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $script:Root=Join-Path $tempRoot ('VSO7.NativeHistory.'+[guid]::NewGuid().ToString('N'))
-$script:Version='7.0.0'; $script:NativeJournalRevision=27
+$script:Version='7.0.0'; $script:NativeJournalRevision=28
 $script:Registry=@{}; $script:Power=@{}; $script:Writes=0; $script:Offload='Enabled'; $script:TaskEnabled=$true
 $script:Scheme='11111111-1111-1111-1111-111111111111'; $script:SecondScheme='22222222-2222-2222-2222-222222222222'
 $script:Power[$script:Scheme]=@{AC=10;DC=20}
@@ -86,11 +87,20 @@ function Get-VSO7GlobalOffloadStateVSO {return $script:Offload}
 function Set-VSO7GlobalOffloadStateVSO {param($Property,$Value);$script:Writes++;$script:Offload=$Value}
 function Get-VSO7ScheduledTaskSnapshotVSO {
     param($TaskPath,$TaskName)
-    $state=if($script:TaskEnabled){'Ready'}else{'Disabled'}
-    $hash=if($script:TaskEnabled){'1'*64}else{'2'*64}
-    return [pscustomobject]@{TaskPath=$TaskPath;TaskName=$TaskName;State=$state;Enabled=$script:TaskEnabled;DefinitionSha256=$hash;DefinitionCoreSha256=('3'*64)}
+    $flag=if($script:TaskEnabled){'<Enabled>true</Enabled>'}else{'<Enabled>false</Enabled>'}
+    if($TaskName-eq'InvalidTask'-or($TaskName-eq'LateTask'-and$script:Registry.ContainsKey($script:Path+'|Shared'))){
+        $flag+='<Enabled>false</Enabled>'
+    }
+    $xml='<Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Settings>'+$flag+'</Settings></Task>'
+    $fingerprints=Get-VSO7ScheduledTaskXmlFingerprintsR76VSO -Xml $xml
+    $state=if($script:TaskRuntimeState){$script:TaskRuntimeState}elseif($script:TaskEnabled){'Ready'}else{'Disabled'}
+    return [pscustomobject]@{
+        TaskPath=$TaskPath;TaskName=$TaskName;State=$state;Enabled=$fingerprints.Enabled
+        DefinitionSha256=$fingerprints.DefinitionSha256;DefinitionCoreSha256=$fingerprints.DefinitionCoreSha256
+        LegacyDefinitionCoreSha256=$fingerprints.LegacyDefinitionCoreSha256
+    }
 }
-function Set-VSO7ScheduledTaskEnabledVSO {param($TaskPath,$TaskName,$Enabled);$script:Writes++;$script:TaskEnabled=$Enabled}
+function Set-VSO7ScheduledTaskEnabledVSO {param($TaskPath,$TaskName,$Enabled,$Expected);$script:Writes++;$script:TaskEnabled=$Enabled}
 
 function New-TestRegistryOp($Name,$Value){
     return [pscustomobject]@{Action='SetValue';Path=$script:Path;Name=$Name;Kind='DWord';Value=$Value}
@@ -116,7 +126,7 @@ try{
     $script:Registry[$script:Path+'|ShowCopilotButton']=9
     $script:NativeJournalRevision=26
     Assert-Test (Invoke-VSO7NativeTweaksVSO -Features @('KeepVisible')) 'A historical R26 journal captures the first Registry value.'
-    $script:NativeJournalRevision=27
+    $script:NativeJournalRevision=28
     $original=Get-TestActiveSession 'KeepVisible'
     $originalFile=Join-Path $original.Directory 'state.json'
     $originalHash=(Get-FileHash -LiteralPath $originalFile).Hash
@@ -163,6 +173,12 @@ try{
     $plan=Get-TestActiveSession 'PlanFirst'
     Assert-Test ($plan.Entries.Count-eq2-and(Restore-VSO7NativeBackupSessionVSO -Session $plan)) 'The preflighted batch has one recoverable entry per changed target.'
 
+    Add-TestDefinition 'InvalidTaskFeature' 'ScheduledTaskState' @([pscustomobject]@{Action='DisableTask';TaskPath='\Fixture\';TaskName='InvalidTask'})
+    Add-TestDefinition 'LateTaskFeature' 'ScheduledTaskState' @([pscustomobject]@{Action='DisableTask';TaskPath='\Fixture\';TaskName='LateTask'})
+    $before=$script:Writes
+    Assert-Test ((-not(Invoke-VSO7NativeTweaksVSO -Features @('PlanFirst','InvalidTaskFeature')))-and$script:Writes-eq$before-and-not$script:Registry.ContainsKey($script:Path+'|Shared')) 'A later invalid task definition rejects the entire mixed batch before any write.'
+    Assert-Test ((-not(Invoke-VSO7NativeTweaksVSO -Features @('PlanFirst','LateTaskFeature')))-and$script:Writes-eq($before+2)-and-not$script:Registry.ContainsKey($script:Path+'|Shared')-and$script:TaskEnabled) 'A task that becomes invalid after preflight leaves the task untouched and rolls back an earlier Registry write.'
+
     # A failed write after its transition was persisted can be retried after Recovery.
     Assert-Test (Invoke-VSO7NativeTweaksVSO -Features @('KeepVisible')) 'A fresh transaction can reuse the restored target.'
     $script:FailWrite='ShowCopilotButton'
@@ -205,7 +221,15 @@ try{
 
     Add-TestDefinition 'TaskOff' 'ScheduledTaskState' @([pscustomobject]@{Action='DisableTask';TaskPath='\Fixture\';TaskName='Task'})
     Add-TestDefinition 'TaskOn' 'ScheduledTaskState' @([pscustomobject]@{Action='EnableTask';TaskPath='\Fixture\';TaskName='Task'})
-    Assert-Test ((Invoke-VSO7NativeTweaksVSO -Features @('TaskOff'))-and(Invoke-VSO7NativeTweaksVSO -Features @('TaskOn'))) 'Scheduled task reuse verifies the stored definition before making another change.'
+    Add-TestDefinition 'TaskOffAlso' 'ScheduledTaskState' @([pscustomobject]@{Action='DisableTask';TaskPath='\Fixture\';TaskName='Task'})
+    $baseline=@(Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId 'TaskOff';Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId 'TaskOffAlso')
+    $script:TaskRuntimeState='Running'
+    $before=$script:Writes
+    Assert-Test ((Invoke-VSO7NativeTweaksVSO -Features @('TaskOff','TaskOffAlso') -PreflightBaselines $baseline)-and$script:Writes-eq($before+1)) 'Two features share a task write after runtime activity changes independently of Enabled.'
+    $script:TaskRuntimeState=$null
+    Assert-Test (Invoke-VSO7NativeTweaksVSO -Features @('TaskOn')) 'Scheduled task reuse verifies the stored definition before making another change.'
+    $before=$script:Writes
+    Assert-Test ((Invoke-VSO7NativeTweaksVSO -Features @('TaskOn'))-and$script:Writes-eq$before) 'An already enabled scheduled task needs no native write.'
     Assert-Test ((Restore-VSO7NativeBackupSessionVSO -Session (Get-TestActiveSession 'TaskOn'))-and-not$script:TaskEnabled-and(Restore-VSO7NativeBackupSessionVSO -Session (Get-TestActiveSession 'TaskOff'))-and$script:TaskEnabled) 'Task recovery returns to the original verified definition and state.'
 }finally{
     $resolved=[IO.Path]::GetFullPath($script:Root)

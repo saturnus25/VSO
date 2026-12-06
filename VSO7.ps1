@@ -1,6 +1,6 @@
 ﻿#requires -Version 5.1
 <#
-VSO7 - Vico Safe Optimizer 1.2.6
+VSO7 - Vico Safe Optimizer 1.2.7
 ======================================
 Optimizador modular para Windows 10/11 centrado en cambios medibles, explicitos
 y reversibles. Incluye medicion A/B, VSO Score y sesiones Gaming temporales.
@@ -318,7 +318,7 @@ try{
                 if(-not$info.FileName.StartsWith($apps.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){
                     throw 'Windows Terminal is outside the protected WindowsApps directory.'
                 }
-                $info.Arguments='-w new new-tab --title "VSO7 1.2.6" '
+                $info.Arguments='-w new new-tab --title "VSO7 1.2.7" '
                 $info.UseShellExecute=$false
                 $info.CreateNoWindow=$true
                 $info.RedirectStandardInput=$true
@@ -1044,10 +1044,10 @@ trap {
 }
 
 # Visible product version is independent of the existing authenticated state format.
-$script:DisplayVersion = '1.2.6'
+$script:DisplayVersion = '1.2.7'
 $script:Version = '7.0.0' # Protected-state/Recovery compatibility identifier; not a UI label.
 $script:Release = 'RC R80'
-$script:NativeJournalRevision = 27
+$script:NativeJournalRevision = 28
 $script:ProductName = 'VSO7'
 $script:ExecutionScriptPath=$PSCommandPath
 $script:ScriptPath=if(-not[string]::IsNullOrWhiteSpace([string]$script:BootstrapOriginalSourcePath)){
@@ -11698,8 +11698,14 @@ function Get-VSO7NativeFeaturePreflightSnapshotVSO {
                 })
             }
             'ScheduledTaskState' {
+                [void](Get-VSO7ScheduledTaskOperationDesiredStateVSO -Operation $op)
+                $task=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath ([string]$op.TaskPath) -TaskName ([string]$op.TaskName)
+                # Ready/Running/Queued can change independently of the configured flag.
                 [void]$items.Add([pscustomobject]@{
-                    Action=[string]$op.Action;State=(Get-VSO7ScheduledTaskSnapshotVSO -TaskPath ([string]$op.TaskPath) -TaskName ([string]$op.TaskName))
+                    Action=[string]$op.Action;State=[pscustomobject]@{
+                        TaskPath=$task.TaskPath;TaskName=$task.TaskName;Enabled=$task.Enabled
+                        DefinitionSha256=$task.DefinitionSha256;DefinitionCoreSha256=$task.DefinitionCoreSha256
+                    }
                 })
             }
             'NetAdapterPower' {
@@ -11775,9 +11781,8 @@ function Test-VSO7NativeFeaturePreflightMatchVSO {
                     }
                 }
                 'ScheduledTaskState' {
-                    if($snapshot.Mode-eq'ScheduledTaskState'-and$item.State.TaskPath-eq$entry.TaskPath-and$item.State.TaskName-eq$entry.TaskName-and$item.State.Enabled-eq$entry.Enabled-and$item.State.State-ceq$entry.State-and$item.State.DefinitionSha256-ceq$entry.BaselineDefinitionSha256-and$item.State.DefinitionCoreSha256-ceq$entry.BaselineDefinitionCoreSha256){
+                    if($snapshot.Mode-eq'ScheduledTaskState'-and$item.State.TaskPath-eq$entry.TaskPath-and$item.State.TaskName-eq$entry.TaskName-and$item.State.Enabled-eq$entry.Enabled-and$item.State.DefinitionSha256-ceq$entry.BaselineDefinitionSha256-and$item.State.DefinitionCoreSha256-ceq$entry.BaselineDefinitionCoreSha256){
                         $item.State.Enabled=$entry.AppliedEnabled
-                        $item.State.State=$entry.AppliedTaskState
                         $item.State.DefinitionSha256=$entry.AppliedDefinitionSha256
                         $item.State.DefinitionCoreSha256=$entry.AppliedDefinitionCoreSha256
                     }
@@ -16651,7 +16656,9 @@ function Get-RiskNameVSO {
     if ($script:Language -eq 'en') {
 
         switch ($Risk) {
-            1 {
+            0 {
+                'INFORMATION'
+            } 1 {
                 'LOW'
             } 2 {
                 'MEDIUM'
@@ -16667,7 +16674,9 @@ function Get-RiskNameVSO {
     } else {
 
         switch ($Risk) {
-            1 {
+            0 {
+                'INFORMATIVO'
+            } 1 {
                 'LEVE'
             } 2 {
                 'MEDIO'
@@ -20316,7 +20325,13 @@ function Test-VSO7NativePreviousTargetStateVSO {
             return ($null-ne$Previous.AppliedValue-and(Test-VSO7StringSequenceEqualVSO -A $Entry.RegistryValue -B $Previous.AppliedValue))
         }
         'ScheduledTaskState' {
-            return ($Previous.AppliedEnabled-is[bool]-and$Entry.Enabled-eq$Previous.AppliedEnabled-and[string]$Entry.BaselineDefinitionSha256-ceq[string]$Previous.AppliedDefinitionSha256-and[string]$Entry.BaselineDefinitionCoreSha256-ceq[string]$Previous.AppliedDefinitionCoreSha256)
+            if($Previous.AppliedEnabled-isnot[bool]-or$Entry.Enabled-ne$Previous.AppliedEnabled){return $false}
+            $version=if($Previous.DefinitionFingerprintVersion){[int]$Previous.DefinitionFingerprintVersion}else{1}
+            $baseline=[pscustomobject]@{
+                DefinitionSha256=$Entry.BaselineDefinitionSha256;DefinitionCoreSha256=$Entry.BaselineDefinitionCoreSha256
+                LegacyDefinitionCoreSha256=$Entry.BaselineLegacyDefinitionCoreSha256
+            }
+            return (Test-VSO7ScheduledTaskStoredFingerprintVSO -Snapshot $baseline -Full $Previous.AppliedDefinitionSha256 -Core $Previous.AppliedDefinitionCoreSha256 -Version $version)
         }
         'NetTcpCimSetting' {
             return ($null-ne$Previous.AppliedValue-and[string]$Entry.Value-ceq[string]$Previous.AppliedValue-and($Entry.Type-ine'NetTcpCimSetting'-or($null-ne$Previous.AppliedRawValue-and[int]$Entry.RawValue-eq[int]$Previous.AppliedRawValue)))
@@ -22245,124 +22260,192 @@ function Invoke-VSO7NativeFsutilTrimOperationVSO {
 
 function Get-VSO7ScheduledTaskXmlFingerprintsR76VSO {
     param([Parameter(Mandatory=$true)][string]$Xml)
-    if([string]::IsNullOrWhiteSpace($Xml)){throw 'ScheduledTask XML vacio.'}
+
+    $schedulerNamespace='http://schemas.microsoft.com/windows/2004/02/mit/task'
     $doc=New-Object Xml.XmlDocument
     $doc.PreserveWhitespace=$false
-    try{$doc.LoadXml($Xml)}catch{throw ('ScheduledTask XML invalido: '+$_.Exception.Message)}
-    $enabled=@($doc.SelectNodes("/*[local-name()='Task']/*[local-name()='Settings']/*[local-name()='Enabled']"))
-    if($enabled.Count-ne1){throw ('ScheduledTask XML debe contener exactamente Task/Settings/Enabled; encontrados: '+$enabled.Count)}
-    $value=[string]$enabled[0].InnerText
-    if($value-inotmatch'^(true|false)$'){throw ('Task/Settings/Enabled contiene un valor invalido: '+$value)}
-    # XmlDocument normaliza whitespace de presentacion. Solo el Enabled global de Settings se
-    # sustituye en el fingerprint core; Enabled de triggers/acciones sigue protegido contra drift.
-    $fullCanonical=[string]$doc.OuterXml
-    $enabled[0].InnerText='__VSO7_TASK_ENABLED__'
-    $coreCanonical=[string]$doc.OuterXml
+    $settings=New-Object Xml.XmlReaderSettings
+    $settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit
+    $settings.XmlResolver=$null
+    $settings.CloseInput=$true
+    $reader=[Xml.XmlReader]::Create([IO.StringReader]::new($Xml),$settings)
+    try{$doc.Load($reader)}catch{throw ('ScheduledTask XML invalido: '+$_.Exception.Message)}finally{$reader.Dispose()}
+
+    $root=$doc.DocumentElement
+    if($null-eq$root-or$root.LocalName-cne'Task'-or$root.NamespaceURI-notin@($schedulerNamespace,'')){
+        throw 'ScheduledTask XML tiene una raiz o namespace no reconocido.'
+    }
+    $ns=New-Object Xml.XmlNamespaceManager $doc.NameTable
+    if($root.NamespaceURI){
+        $ns.AddNamespace('task',$root.NamespaceURI)
+        $prefix='task:'
+    }else{
+        # Older inputs can be unqualified. Never merge foreign namespaces.
+        $prefix=''
+    }
+    $sections=$root.SelectNodes(($prefix+'Settings'),$ns)
+    if($sections.Count-gt1){throw 'ScheduledTask XML contiene varios elementos Task/Settings.'}
+    $section=if($sections.Count){$sections.Item(0)}else{$null}
+    $enabledNode=$null
+    $enabled=$true
+    if($null-ne$section){
+        $flags=$section.SelectNodes(($prefix+'Enabled'),$ns)
+        if($flags.Count-gt1){throw 'ScheduledTask XML contiene varios elementos Task/Settings/Enabled.'}
+        if($flags.Count){
+            $enabledNode=$flags.Item(0)
+            if($enabledNode.SelectNodes('*').Count-or@($enabledNode.Attributes|Where-Object NamespaceURI -ne 'http://www.w3.org/2000/xmlns/').Count){
+                throw 'Task/Settings/Enabled debe contener un booleano XML.'
+            }
+            $value=$enabledNode.InnerText.Trim()
+            if($value){
+                try{$enabled=[Xml.XmlConvert]::ToBoolean($value)}catch{throw 'Task/Settings/Enabled debe contener un booleano XML.'}
+            }
+        }
+    }
+
     $sha=[Security.Cryptography.SHA256]::Create()
     try{
-        $full=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($fullCanonical))).Replace('-',''))
-        $coreHash=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($coreCanonical))).Replace('-',''))
-        return [pscustomobject]@{DefinitionSha256=$full;DefinitionCoreSha256=$coreHash}
+        $full=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($doc.OuterXml))).Replace('-','')
+        $legacy=New-Object 'Collections.Generic.List[string]'
+        if($null-ne$enabledNode){
+            # Old journals replaced the text in the original position.
+            $enabledNode.InnerText='__VSO7_TASK_ENABLED__'
+            $legacy.Add([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($doc.OuterXml))).Replace('-',''))
+            [void]$section.RemoveChild($enabledNode)
+        }else{
+            # Reconstruct possible legacy hashes when the service omitted the default flag.
+            $parent=if($null-ne$section){$section}else{$root}
+            $flag=$doc.CreateElement($parent.Prefix,'Enabled',$parent.NamespaceURI)
+            $flag.InnerText='__VSO7_TASK_ENABLED__'
+            $node=$flag
+            if($null-eq$section){
+                $node=$doc.CreateElement($root.Prefix,'Settings',$root.NamespaceURI)
+                [void]$node.AppendChild($flag)
+            }
+            foreach($next in (@($parent.ChildNodes)+@($null))){
+                [void]$parent.InsertBefore($node,$next)
+                $legacy.Add([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($doc.OuterXml))).Replace('-',''))
+                [void]$parent.RemoveChild($node)
+            }
+        }
+        # Ignore only the owned flag and a Settings element with no other data.
+        if($null-ne$section-and-not$section.HasChildNodes-and-not@($section.Attributes|Where-Object NamespaceURI -ne 'http://www.w3.org/2000/xmlns/').Count){
+            [void]$root.RemoveChild($section)
+        }
+        $core=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($doc.OuterXml))).Replace('-','')
+        return [pscustomobject]@{Enabled=$enabled;DefinitionSha256=$full;DefinitionCoreSha256=$core;LegacyDefinitionCoreSha256=$legacy.ToArray()}
     }finally{$sha.Dispose()}
 }
 
-function Get-VSO7ScheduledTaskDefinitionFingerprintsVSO {
+function Get-VSO7RegisteredTaskVSO {
     param([Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName)
-    $xml=[string](ScheduledTasks\Export-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop)
-    if([string]::IsNullOrWhiteSpace($xml)){throw ('Export-ScheduledTask no devolvio una definicion para {0}{1}.'-f$TaskPath,$TaskName)}
-    return Get-VSO7ScheduledTaskXmlFingerprintsR76VSO -Xml $xml
+
+    if(-not$TaskPath.StartsWith('\')-or$TaskName.IndexOf('\')-ge0){throw 'Ruta o nombre de tarea programada invalido.'}
+    $path=$TaskPath.TrimEnd('\')
+    if(-not$path){$path='\'}
+    $service=New-Object -ComObject 'Schedule.Service' -ErrorAction Stop
+    $folder=$null
+    try{
+        $service.Connect()
+        $folder=$service.GetFolder($path)
+        return $folder.GetTask($TaskName)
+    }finally{
+        if($null-ne$folder){[void][Runtime.InteropServices.Marshal]::ReleaseComObject($folder)}
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($service)
+    }
 }
 
-function Get-VSO7ScheduledTaskDefinitionSha256VSO {
-    param([Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName)
-    return [string](Get-VSO7ScheduledTaskDefinitionFingerprintsVSO -TaskPath $TaskPath -TaskName $TaskName).DefinitionSha256
+function Get-VSO7RegisteredTaskSnapshotVSO {
+    param([Parameter(Mandatory=$true)]$Task,[Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName)
+
+    $path=$TaskPath.TrimEnd('\')+'\'
+    if([string]$Task.Path-ine($path+$TaskName)){throw 'Task Scheduler devolvio una tarea distinta a la solicitada.'}
+    $enabled=$Task.Enabled
+    if($enabled-isnot[bool]){throw 'Task Scheduler no devolvio el estado configurado Enabled.'}
+    $fp=Get-VSO7ScheduledTaskXmlFingerprintsR76VSO -Xml ([string]$Task.Xml)
+    if($Task.Enabled-ne$enabled){throw 'La tarea programada cambio durante la lectura de su definicion.'}
+    $states=@('Unknown','Disabled','Queued','Ready','Running')
+    $index=[int]$Task.State
+    $state=if($index-ge0-and$index-lt$states.Count){$states[$index]}else{'Unknown'}
+    return [pscustomobject]@{
+        TaskPath=$path;TaskName=$TaskName;State=$state;Enabled=$enabled
+        DefinitionSha256=$fp.DefinitionSha256;DefinitionCoreSha256=$fp.DefinitionCoreSha256
+        LegacyDefinitionCoreSha256=$fp.LegacyDefinitionCoreSha256
+    }
 }
 
 function Get-VSO7ScheduledTaskSnapshotVSO {
     param([Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName)
-    $items=@(ScheduledTasks\Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop)
-    if($items.Count-ne1){throw ('No se encontro exactamente una tarea {0}{1}.'-f$TaskPath,$TaskName)}
-    $task=$items[0]
-    $fp=Get-VSO7ScheduledTaskDefinitionFingerprintsVSO -TaskPath $TaskPath -TaskName $TaskName
-    $verify=@(ScheduledTasks\Get-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop)
-    if($verify.Count-ne1-or(([string]$verify[0].State-ine'Disabled')-ne([string]$task.State-ine'Disabled'))){throw 'La tarea programada cambio durante la captura de baseline.'}
-    $fpVerify=Get-VSO7ScheduledTaskDefinitionFingerprintsVSO -TaskPath $TaskPath -TaskName $TaskName
-    if([string]$fpVerify.DefinitionSha256-cne[string]$fp.DefinitionSha256-or[string]$fpVerify.DefinitionCoreSha256-cne[string]$fp.DefinitionCoreSha256){throw 'La definicion de la tarea programada cambio durante la captura de baseline.'}
-    return [pscustomobject]@{TaskPath=[string]$task.TaskPath;TaskName=[string]$task.TaskName;State=[string]$task.State;Enabled=([string]$task.State-ine'Disabled');DefinitionSha256=[string]$fp.DefinitionSha256;DefinitionCoreSha256=[string]$fp.DefinitionCoreSha256}
+
+    $task=Get-VSO7RegisteredTaskVSO -TaskPath $TaskPath -TaskName $TaskName
+    try{return Get-VSO7RegisteredTaskSnapshotVSO -Task $task -TaskPath $TaskPath -TaskName $TaskName}
+    finally{if([Runtime.InteropServices.Marshal]::IsComObject($task)){[void][Runtime.InteropServices.Marshal]::ReleaseComObject($task)}}
+}
+
+function Test-VSO7ScheduledTaskStoredFingerprintVSO {
+    param([Parameter(Mandatory=$true)]$Snapshot,[string]$Full,[string]$Core,[ValidateSet(1,2)][int]$Version=1,[switch]$AllowMissing)
+    if($Core){
+        if($Version-eq2){return ([string]$Snapshot.DefinitionCoreSha256-ceq$Core)}
+        return (@($Snapshot.LegacyDefinitionCoreSha256)-ccontains$Core)
+    }
+    if($Full){return ([string]$Snapshot.DefinitionSha256-ceq$Full)}
+    return [bool]$AllowMissing
 }
 
 function Add-VSO7NativeScheduledTaskBackupVSO {
+    param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)]$Snapshot,[Parameter(Mandatory=$true)][bool]$IntendedEnabled)
 
-    param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName,[Parameter(Mandatory=$true)][bool]$IntendedEnabled)
-    $snap=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $TaskPath -TaskName $TaskName
-    $key=('task|'+$TaskPath+'|'+$TaskName).ToLowerInvariant()
-    $existing=@($Session.Entries|Where-Object{
-        [string]$_.Key-eq$key
-    }|Select-Object -First 1)
-    if($existing.Count){
-        return $existing[0]
-    }
+    $key=('task|'+$Snapshot.TaskPath+'|'+$Snapshot.TaskName).ToLowerInvariant()
     $entry=[pscustomobject]@{
-        Type='ScheduledTaskState';
-        Key=$key;
-        TaskPath=$snap.TaskPath;
-        TaskName=$snap.TaskName;
-        Enabled=[bool]$snap.Enabled;
-        State=$snap.State;
-        BaselineDefinitionSha256=[string]$snap.DefinitionSha256;
-        BaselineDefinitionCoreSha256=[string]$snap.DefinitionCoreSha256;
-        IntendedEnabled=$IntendedEnabled;
-        AppliedEnabled=$null;
-        AppliedDefinitionSha256=$null;
-        AppliedDefinitionCoreSha256=$null;
+        Type='ScheduledTaskState';Key=$key;TaskPath=$Snapshot.TaskPath;TaskName=$Snapshot.TaskName
+        Enabled=$Snapshot.Enabled;State=$Snapshot.State;DefinitionFingerprintVersion=2
+        BaselineDefinitionSha256=$Snapshot.DefinitionSha256;BaselineDefinitionCoreSha256=$Snapshot.DefinitionCoreSha256
+        BaselineLegacyDefinitionCoreSha256=@($Snapshot.LegacyDefinitionCoreSha256)
+        IntendedEnabled=$IntendedEnabled;AppliedEnabled=$null;AppliedDefinitionSha256=$null;AppliedDefinitionCoreSha256=$null
         Status='Pending'
     }
     return (Add-VSO7NativeJournalEntryVSO -Session $Session -Entry $entry)
-
 }
 
 function Set-VSO7ScheduledTaskEnabledVSO {
+    param([Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName,[Parameter(Mandatory=$true)][bool]$Enabled,[Parameter(Mandatory=$true)]$Expected)
 
-    param([Parameter(Mandatory=$true)][string]$TaskPath,[Parameter(Mandatory=$true)][string]$TaskName,[Parameter(Mandatory=$true)][bool]$Enabled)
-    if($Enabled){
-        ScheduledTasks\Enable-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop|Out-Null
-    }
-    else{
-        ScheduledTasks\Disable-ScheduledTask -TaskPath $TaskPath -TaskName $TaskName -ErrorAction Stop|Out-Null
-    }
+    $task=Get-VSO7RegisteredTaskVSO -TaskPath $TaskPath -TaskName $TaskName
+    try{
+        $current=Get-VSO7RegisteredTaskSnapshotVSO -Task $task -TaskPath $TaskPath -TaskName $TaskName
+        if($current.Enabled-ne$Expected.Enabled-or[string]$current.DefinitionSha256-cne[string]$Expected.DefinitionSha256){
+            throw 'La tarea programada cambio antes de la escritura de Enabled.'
+        }
+        if($current.Enabled-ne$Enabled){$task.Enabled=$Enabled}
+    }finally{if([Runtime.InteropServices.Marshal]::IsComObject($task)){[void][Runtime.InteropServices.Marshal]::ReleaseComObject($task)}}
+}
 
+function Get-VSO7ScheduledTaskOperationDesiredStateVSO {
+    param([Parameter(Mandatory=$true)]$Operation)
+    $action=[string]$Operation.Action
+    if($action-notin@('EnableTask','DisableTask')){throw ('Operacion ScheduledTaskState desconocida: {0}'-f$action)}
+    return ($action-ieq'EnableTask')
 }
 
 function Invoke-VSO7NativeScheduledTaskOperationVSO {
-
     param([Parameter(Mandatory=$true)]$Session,[Parameter(Mandatory=$true)]$Operation)
-    $action=[string]$Operation.Action
-    if($action-notin@('EnableTask','DisableTask')){
-        throw ('Operacion ScheduledTaskState desconocida: {0}'-f$action)
-    }
-    $desired=($action-ieq'EnableTask')
-    $path=[string]$Operation.TaskPath;
+
+    $desired=Get-VSO7ScheduledTaskOperationDesiredStateVSO -Operation $Operation
+    $path=[string]$Operation.TaskPath
     $name=[string]$Operation.TaskName
-    if([bool](Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name).Enabled-eq$desired){return}
-    $entry=Add-VSO7NativeScheduledTaskBackupVSO -Session $Session -TaskPath $path -TaskName $name -IntendedEnabled $desired
     $before=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name
-    if([bool]$before.Enabled-ne[bool]$entry.Enabled-or[string]$before.DefinitionSha256-cne[string]$entry.BaselineDefinitionSha256-or[string]$before.DefinitionCoreSha256-cne[string]$entry.BaselineDefinitionCoreSha256){
-        throw 'La tarea programada cambio entre baseline y mutacion.'
-    }
-    if([bool]$before.Enabled-ne$desired){
-        Set-VSO7ScheduledTaskEnabledVSO -TaskPath $path -TaskName $name -Enabled $desired
-    }
+    if($before.Enabled-eq$desired){return}
+    $entry=Add-VSO7NativeScheduledTaskBackupVSO -Session $Session -Snapshot $before -IntendedEnabled $desired
+    Set-VSO7ScheduledTaskEnabledVSO -TaskPath $path -TaskName $name -Enabled $desired -Expected $before
     $after=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath $path -TaskName $name
-    if([bool]$after.Enabled-ne$desired-or[string]$after.DefinitionCoreSha256-cne[string]$entry.BaselineDefinitionCoreSha256){
+    if($after.Enabled-ne$desired-or[string]$after.DefinitionCoreSha256-cne[string]$entry.BaselineDefinitionCoreSha256){
         throw 'No se verifico el estado de la tarea programada o cambio su definicion durante la aplicacion.'
     }
-    $entry|Add-Member -NotePropertyName AppliedTaskState -NotePropertyValue ([string]$after.State) -Force
-    $entry.AppliedEnabled=[bool]$after.Enabled;
-    $entry.AppliedDefinitionSha256=[string]$after.DefinitionSha256;
-    $entry.AppliedDefinitionCoreSha256=[string]$after.DefinitionCoreSha256;
+    $entry.AppliedEnabled=$after.Enabled
+    $entry.AppliedDefinitionSha256=$after.DefinitionSha256
+    $entry.AppliedDefinitionCoreSha256=$after.DefinitionCoreSha256
     $entry.Status='Applied'
     Save-VSO7NativeBackupSessionVSO -Session $Session
-
 }
 
 function Get-VSO7NetAdapterPowerSnapshotVSO {
@@ -26264,6 +26347,7 @@ function Assert-VSO7NativeBatchTargetClaimsVSO {
     param([Parameter(Mandatory=$true)][string[]]$FeatureIds,[Parameter(Mandatory=$true)][array]$Definitions)
     $registry=@{};
     $power=@{}
+    $tasks=@{}
     foreach($featureId in $FeatureIds){
 
         $def=@($Definitions|Where-Object{
@@ -26299,6 +26383,16 @@ function Assert-VSO7NativeBatchTargetClaimsVSO {
 
                 }
 
+            }
+            'ScheduledTaskState' {
+                foreach($op in @($def[0].Apply)){
+                    $desired=Get-VSO7ScheduledTaskOperationDesiredStateVSO -Operation $op
+                    $key=([string]$op.TaskPath).TrimEnd('\')+'|'+[string]$op.TaskName
+                    if($tasks.ContainsKey($key)-and$tasks[$key]-ne$desired){
+                        throw ('El lote contiene dos estados Enabled incompatibles para la tarea {0}.'-f$key)
+                    }
+                    $tasks[$key]=$desired
+                }
             }
             'PowerSetting' {
 
@@ -26370,6 +26464,19 @@ function Invoke-VSO7NativeTweaksVSO {
         $catalog=@(Get-VSO7FeatureCatalogVSO);
         [void](Assert-VSO7NativeFeatureSelectionVSO -Requested $requested -Catalog $catalog -AllowSpecializedChoice:$AllowSpecializedChoice)
         [void](Assert-VSO7NativeBatchTargetClaimsVSO -FeatureIds $requested -Definitions $defs)
+        # Validate all ScheduledTask XML before any writer in this batch changes Windows.
+        $taskBaselines=@{}
+        foreach($def in @($defs|Where-Object {$_.Mode-eq'ScheduledTaskState'-and$requested-icontains[string]$_.FeatureId})){
+            $id=[string]$def.FeatureId
+            $snapshot=Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId $id
+            if($PreflightBaselines.Count){
+                $expected=@($PreflightBaselines|Where-Object FeatureId -eq $id)
+                if($expected.Count-ne1-or$expected[0].Hash-cne$snapshot.Hash){
+                    throw ('La definicion o el estado de la tarea de {0} cambio desde el preflight.'-f$id)
+                }
+            }
+            $taskBaselines[$id]=$snapshot
+        }
         $activeSessions=@(Get-VSO7NativeBackupSessionsVSO)
         [void](Assert-VSO7NativeOwnershipAvailableVSO -Requested $requested -Catalog $catalog -Definitions $defs -ActiveSessions $activeSessions)
         $session=New-VSO7NativeBackupSessionVSO -Features $requested -BatchKind $BatchKind -BatchId $BatchId -BatchObjective $BatchObjective -PreflightBaselines $PreflightBaselines -ActiveSessions $activeSessions;
@@ -26403,20 +26510,18 @@ function Invoke-VSO7NativeTweaksVSO {
                 # Revalidate the globally captured baseline immediately before this
                 # feature mutates anything. A mismatch is recorded as this feature's
                 # Failed result, not lost as an anonymous batch failure.
-                if(@($PreflightBaselines).Count-gt0){
-
-                    $expected=@($PreflightBaselines|Where-Object{
-                            [string]$_.FeatureId-eq[string]$featureId
-                        }|Select-Object -First 1)
-                    if($expected.Count-ne1){
-                            throw ('Falta baseline global preflight para {0}.'-f$featureId)
-                        }
-                    $current=Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId $featureId
-                    if(-not(Test-VSO7NativeFeaturePreflightMatchVSO -Expected $expected[0] -Current $current -Applied @($session.Entries))){
-                            throw ('El baseline de {0} cambio despues del preflight global; se aborta para no aplicar sobre estado distinto.'-f$featureId)
-                        }
-
+                if($PreflightBaselines.Count-or$taskBaselines.ContainsKey($featureId)){
+                    $expected=if($taskBaselines.ContainsKey($featureId)){
+                        $taskBaselines[$featureId]
+                    }else{
+                        $PreflightBaselines|Where-Object FeatureId -eq $featureId|Select-Object -First 1
                     }
+                    if($null-eq$expected){throw ('Falta baseline global preflight para {0}.'-f$featureId)}
+                    $current=Get-VSO7NativeFeaturePreflightSnapshotVSO -FeatureId $featureId
+                    if(-not(Test-VSO7NativeFeaturePreflightMatchVSO -Expected $expected -Current $current -Applied @($session.Entries))){
+                        throw ('El baseline de {0} cambio despues del preflight global; se aborta para no aplicar sobre estado distinto.'-f$featureId)
+                    }
+                }
                 $entriesBefore=@($session.Entries).Count; $mutationsBefore=$session.MutationCount
                 switch([string]$def[0].Mode){
 
@@ -26524,11 +26629,20 @@ function Invoke-VSO7NativeTweaksVSO {
             return $ok
 
         }catch{
-            $session.Status='Partial';
+            $errorRecord=$_
+            $taskFailure=$def.Count-eq1-and[string]$def[0].Mode-eq'ScheduledTaskState'
+            $session.Status='Partial'
             try{
                 Save-VSO7NativeBackupSessionVSO -Session $session
-            }catch{};
-            throw
+                if($taskFailure-and$session.Entries.Count){
+                    if(Restore-VSO7NativeBackupSessionVSO -Session $session){
+                        Write-VSO7Log 'Los cambios reversibles del lote se restauraron tras un fallo de ScheduledTask.' 'WARN'
+                    }
+                }
+            }catch{
+                if($taskFailure){Write-VSO7Log ('Recovery del lote ScheduledTask queda pendiente: '+$_.Exception.Message) 'WARN'}
+            }
+            throw $errorRecord
         }
 
     }catch{
@@ -26577,6 +26691,10 @@ function ConvertTo-VSO7NormalizedSchema2EntryVSO {
     }
     if($type-ieq'ScheduledTaskState'){
 
+        $hasVersion=$Entry.PSObject.Properties.Name-contains'DefinitionFingerprintVersion'
+        if(($hasVersion-and-not(Test-VSO7JsonInteger -Value $Entry.DefinitionFingerprintVersion -Min 2 -Max 2))-or(-not$hasVersion-and[int]$ProducerRevision-ge28)){
+            throw 'ScheduledTaskState Recovery contiene una version de huella ausente o incompatible.'
+        }
         $hasBaseline=@($Entry.PSObject.Properties.Name)-contains'BaselineDefinitionSha256'
         $hasApplied=@($Entry.PSObject.Properties.Name)-contains'AppliedDefinitionSha256'
         if(-not$hasBaseline-or-not$hasApplied){
@@ -26903,6 +27021,17 @@ function Assert-VSO7NativeBackupEntryShapeVSO {
             foreach($n in @('BaselineDefinitionSha256','BaselineDefinitionCoreSha256','AppliedDefinitionSha256','AppliedDefinitionCoreSha256')){
                 if($null-ne$Entry.$n-and(-not($Entry.$n-is[string])-or([string]$Entry.$n-notmatch'^[0-9A-Fa-f]{64}$'))){
                     throw ('ScheduledTaskState {0} invalido.'-f$n)
+                }
+            }
+            if($Entry.DefinitionFingerprintVersion-eq2){
+                $legacy=$Entry.BaselineLegacyDefinitionCoreSha256
+                if(-not$Entry.BaselineDefinitionSha256-or-not$Entry.BaselineDefinitionCoreSha256-or
+                    -not$legacy-or-not(Test-VSO7JsonStringArrayVSO -Value $legacy -MaxItemLength 64)-or
+                    @($legacy|Where-Object {$_-notmatch'^[0-9A-Fa-f]{64}$'}).Count){
+                    throw 'ScheduledTaskState v2 carece de fingerprints baseline validos.'
+                }
+                if($Entry.Status-eq'Applied'-and(-not$Entry.AppliedDefinitionSha256-or-not$Entry.AppliedDefinitionCoreSha256)){
+                    throw 'ScheduledTaskState v2 carece de fingerprints de aplicacion validos.'
                 }
             }
 
@@ -27776,25 +27905,23 @@ function Restore-VSO7NativeFsutilTrimEntryVSO {
 
 function Restore-VSO7NativeScheduledTaskEntryVSO {
     param([Parameter(Mandatory=$true)]$Entry)
+
     $cur=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath ([string]$Entry.TaskPath) -TaskName ([string]$Entry.TaskName)
-    $hasFull=($Entry.PSObject.Properties.Name-contains'BaselineDefinitionSha256')-and-not[string]::IsNullOrWhiteSpace([string]$Entry.BaselineDefinitionSha256)
-    $hasCore=($Entry.PSObject.Properties.Name-contains'BaselineDefinitionCoreSha256')-and-not[string]::IsNullOrWhiteSpace([string]$Entry.BaselineDefinitionCoreSha256)
-    $baselineDefinitionMatches=if($hasCore){[string]$cur.DefinitionCoreSha256-ceq[string]$Entry.BaselineDefinitionCoreSha256}elseif($hasFull){[string]$cur.DefinitionSha256-ceq[string]$Entry.BaselineDefinitionSha256}else{$true}
-    $hasAppliedFull=($Entry.PSObject.Properties.Name-contains'AppliedDefinitionSha256')-and-not[string]::IsNullOrWhiteSpace([string]$Entry.AppliedDefinitionSha256)
-    $hasAppliedCore=($Entry.PSObject.Properties.Name-contains'AppliedDefinitionCoreSha256')-and-not[string]::IsNullOrWhiteSpace([string]$Entry.AppliedDefinitionCoreSha256)
-    $appliedDefinitionMatches=if($hasAppliedCore){[string]$cur.DefinitionCoreSha256-ceq[string]$Entry.AppliedDefinitionCoreSha256}elseif($hasAppliedFull){[string]$cur.DefinitionSha256-ceq[string]$Entry.AppliedDefinitionSha256}elseif(-not$hasFull){$true}else{$false}
-    $matchesBaseline=([bool]$cur.Enabled-eq[bool]$Entry.Enabled)-and$baselineDefinitionMatches
-    # R80 journals persist a definition fingerprint with Enabled normalized out. During Pending,
-    # matching IntendedEnabled + the unchanged core definition proves the interrupted toggle is ours.
-    $matchesIntended=([bool]$cur.Enabled-eq[bool]$Entry.IntendedEnabled)-and$baselineDefinitionMatches
-    $matchesApplied=($null-ne$Entry.AppliedEnabled-and[bool]$cur.Enabled-eq[bool]$Entry.AppliedEnabled)-and$appliedDefinitionMatches
+    $version=if($Entry.PSObject.Properties['DefinitionFingerprintVersion']){[int]$Entry.DefinitionFingerprintVersion}else{1}
+    $hasBaseline=[bool]($Entry.BaselineDefinitionCoreSha256-or$Entry.BaselineDefinitionSha256)
+    $baseline=Test-VSO7ScheduledTaskStoredFingerprintVSO -Snapshot $cur -Full $Entry.BaselineDefinitionSha256 -Core $Entry.BaselineDefinitionCoreSha256 -Version $version -AllowMissing:(-not$hasBaseline)
+    $applied=Test-VSO7ScheduledTaskStoredFingerprintVSO -Snapshot $cur -Full $Entry.AppliedDefinitionSha256 -Core $Entry.AppliedDefinitionCoreSha256 -Version $version -AllowMissing:(-not$hasBaseline)
+    $matchesBaseline=$cur.Enabled-eq[bool]$Entry.Enabled-and$baseline
+    $matchesIntended=$cur.Enabled-eq[bool]$Entry.IntendedEnabled-and$baseline
+    $matchesApplied=$null-ne$Entry.AppliedEnabled-and$cur.Enabled-eq[bool]$Entry.AppliedEnabled-and$applied
     $decision=Get-VSO7RecoveryOwnershipDecisionVSO -CurrentMatchesBaseline $matchesBaseline -CurrentMatchesIntended $matchesIntended -CurrentMatchesApplied $matchesApplied -Status ([string]$Entry.Status)
     if($decision-eq'Baseline'){return $true}
     if($decision-ne'Owned'){throw 'Tarea programada presenta drift externo de estado o definicion; VSO7 no la sobrescribe.'}
-    Set-VSO7ScheduledTaskEnabledVSO -TaskPath ([string]$Entry.TaskPath) -TaskName ([string]$Entry.TaskName) -Enabled ([bool]$Entry.Enabled)
+    Set-VSO7ScheduledTaskEnabledVSO -TaskPath ([string]$Entry.TaskPath) -TaskName ([string]$Entry.TaskName) -Enabled ([bool]$Entry.Enabled) -Expected $cur
     $after=Get-VSO7ScheduledTaskSnapshotVSO -TaskPath ([string]$Entry.TaskPath) -TaskName ([string]$Entry.TaskName)
-    $afterDefinitionMatches=if($hasCore){[string]$after.DefinitionCoreSha256-ceq[string]$Entry.BaselineDefinitionCoreSha256}elseif($hasFull){[string]$after.DefinitionSha256-ceq[string]$Entry.BaselineDefinitionSha256}else{$true}
-    if([bool]$after.Enabled-ne[bool]$Entry.Enabled-or-not$afterDefinitionMatches){throw 'Rollback de tarea programada no coincidio con baseline de estado/definicion.'}
+    if($after.Enabled-ne[bool]$Entry.Enabled-or[string]$after.DefinitionCoreSha256-cne[string]$cur.DefinitionCoreSha256){
+        throw 'Rollback de tarea programada no coincidio con baseline de estado o definicion.'
+    }
     return $true
 }
 
@@ -31943,7 +32070,7 @@ function New-VSO7GuiDataGridR44VSO {
     return $g
 }
 
-function Get-VSO7GuiRiskTextR44VSO { param([int]$Risk) switch($Risk){1{Get-VSO7GuiStringVSO 'LowRisk'}2{Get-VSO7GuiStringVSO 'MediumRisk'}3{Get-VSO7GuiStringVSO 'HighRisk'}default{Get-VSO7GuiStringVSO 'VeryHighRisk'}} }
+function Get-VSO7GuiRiskTextR44VSO { param([int]$Risk) switch($Risk){0{Get-VSO7ConsoleTextVSO -Es 'Informativo' -En 'Information'}1{Get-VSO7GuiStringVSO 'LowRisk'}2{Get-VSO7GuiStringVSO 'MediumRisk'}3{Get-VSO7GuiStringVSO 'HighRisk'}default{Get-VSO7GuiStringVSO 'VeryHighRisk'}} }
 
 function Get-VSO7GuiStartupClassificationTextR52VSO {
     param([AllowNull()][string]$Classification)
@@ -31963,7 +32090,7 @@ function Convert-VSO7GuiTuningAreaR52VSO {
     $key=[string]$Area
     if($script:Language-eq'es'){
         $map=@{
-            'BCD / boot'='BCD / arranque';'BCD / timers'='BCD / temporizadores';'Gaming / capture policy'='Gaming / política de captura';'Gaming / fullscreen'='Gaming / pantalla completa';'Input / mouse'='Entrada / ratón';'MMCSS / Games'='MMCSS / Juegos';'MMCSS / red'='MMCSS / red';'Memoria'='Memoria';'Memoria / pagefile'='Memoria / archivo de paginación';'Power'='Energía';'Power / CPU'='Energía / CPU';'Power / USB'='Energía / USB';'Red / NIC'='Red / NIC';'Red / TCP'='Red / TCP';'Red / offload'='Red / offload';'Security / Defender'='Seguridad / Defender';'Security / HVCI'='Seguridad / HVCI';'Security / VBS'='Seguridad / VBS';'Storage / TRIM'='Almacenamiento / TRIM';'Storage / maintenance'='Almacenamiento / mantenimiento'
+            'BCD / boot'='BCD / arranque';'BCD / timers'='BCD / temporizadores';'BCD / diagnostics'='BCD / depuración';'BCD / resources'='BCD / recursos';'BCD / devices'='BCD / dispositivos';'BCD / security'='BCD / seguridad';'BCD / virtualization'='BCD / virtualización';'Gaming / capture policy'='Gaming / política de captura';'Gaming / fullscreen'='Gaming / pantalla completa';'Input / mouse'='Entrada / ratón';'MMCSS / Games'='MMCSS / Juegos';'MMCSS / red'='MMCSS / red';'Memoria'='Memoria';'Memoria / pagefile'='Memoria / archivo de paginación';'Power'='Energía';'Power / CPU'='Energía / CPU';'Power / USB'='Energía / USB';'Red / NIC'='Red / NIC';'Red / TCP'='Red / TCP';'Red / offload'='Red / offload';'Security / Defender'='Seguridad / Defender';'Security / HVCI'='Seguridad / HVCI';'Security / VBS'='Seguridad / VBS';'Storage / TRIM'='Almacenamiento / TRIM';'Storage / maintenance'='Almacenamiento / mantenimiento'
         }
     }else{
         $map=@{'MMCSS / red'='MMCSS / network';'Memoria'='Memory';'Memoria / pagefile'='Memory / pagefile';'Red / NIC'='Network / NIC';'Red / TCP'='Network / TCP';'Red / offload'='Network / offload'}
@@ -33862,7 +33989,7 @@ namespace VSO7.Interop {
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <StackPanel Grid.Row="0" Margin="0,0,0,16">
       <TextBlock Text="VSO7" FontSize="36" FontWeight="Bold" Foreground="#E3A35D"/>
-      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.6" FontSize="14" Foreground="#BDA98D"/>
+      <TextBlock Text="VICO SAFE OPTIMIZER · 1.2.7" FontSize="14" Foreground="#BDA98D"/>
       <TextBlock Name="HomeSubtitle" Margin="0,8,0,0" Foreground="#D8C7AE" FontSize="14"/>
     </StackPanel>
     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel Name="Cards" Orientation="Horizontal"/></ScrollViewer>
@@ -39990,43 +40117,189 @@ function Get-VSO7DwordTextVSO {
 
 }
 
+function ConvertFrom-VSO7BcdDiagnosticLinesVSO {
+    param([string[]]$Lines=@())
+    $values=@{}
+    foreach($line in $Lines){
+        if($line-match'^\s*([A-Za-z][A-Za-z0-9]*)\s+(.+)$'){
+            $values[$Matches[1].ToLowerInvariant()]=$Matches[2].Trim()
+        }
+    }
+    return $values
+}
+
+function Get-VSO7BcdRuntimeObservationsVSO {
+    $os=$null
+    $computer=$null
+    try{$os=CimCmdlets\Get-CimInstance Win32_OperatingSystem -ErrorAction Stop}catch{}
+    try{$computer=CimCmdlets\Get-CimInstance Win32_ComputerSystem -ErrorAction Stop}catch{}
+
+    # Win32_OperatingSystem exposes the DEP policy of the running system.
+    $policyMap=@{0='AlwaysOff';1='AlwaysOn';2='OptIn';3='OptOut'}
+    $dep=if($null-ne$os.DataExecutionPrevention_SupportPolicy){$policyMap[[int]$os.DataExecutionPrevention_SupportPolicy]}else{$null}
+    return [pscustomobject]@{
+        DepPolicy=$dep;ProductType=$os.ProductType
+        LogicalProcessors=$computer.NumberOfLogicalProcessors;VisibleMemoryKiB=$os.TotalVisibleMemorySize
+        HypervisorPresent=$computer.HypervisorPresent
+    }
+}
+
+function Get-VSO7BcdDiagnosticFindingsVSO {
+    param([hashtable]$Configured=@{},[AllowNull()]$Runtime=$null,[bool]$ConfigurationAvailable=$true)
+
+    # Names match the entries previously audited, plus the hypervisor and integrity controls.
+    # Microsoft BCDEdit /set supplies the meaning of each configured option, independent of runtime observations.
+    $toggles=@{
+        useplatformclock=@('BCD / timers',1,'Solicita el reloj de plataforma para el contador de rendimiento.','Requests the platform clock for the performance counter.')
+        useplatformtick=@('BCD / timers',1,'Solicita un reloj de plataforma para el tick y excluye temporizadores sintéticos.','Requests a platform-backed tick and excludes synthetic timers.')
+        disabledynamictick=@('BCD / timers',1,'Solicita desactivar el tick dinámico, una opción de depuración.','Requests disabling dynamic tick, a debugging option.')
+        debug=@('BCD / diagnostics',1,'Solicita habilitar la depuración del kernel.','Requests kernel debugging.')
+        bootdebug=@('BCD / diagnostics',1,'Solicita habilitar la depuración del arranque.','Requests boot debugging.')
+        onecpu=@('BCD / resources',1,'Solicita usar solo el procesador de arranque.','Requests use of the boot processor only.')
+        usefirmwarepcisettings=@('BCD / devices',0,'Solicita usar los recursos PCI configurados por el firmware.','Requests use of the PCI resources configured by firmware.')
+        testsigning=@('BCD / security',3,'Solicita permitir código de kernel con firma de pruebas.','Requests permission to load test-signed kernel code.')
+        nointegritychecks=@('BCD / security',3,'Solicita desactivar las comprobaciones de integridad. La plataforma puede restringir esta opción.','Requests disabling integrity checks. The platform may restrict this option.')
+    }
+    $depModes=@{
+        OptIn=@('Normal','DEP protege los componentes y servicios de Windows y las aplicaciones que se acogen a esta política.','DEP protects Windows components and services and applications that opt in.')
+        OptOut=@('ExpandedProtection','DEP ampliado a las aplicaciones, con exclusiones configurables.','DEP extends to applications, with configurable exclusions.')
+        AlwaysOn=@('EnforcedProtection','DEP se aplica sin exclusiones y puede ser incompatible con software antiguo.','DEP is enforced without exclusions and can affect older software.')
+        AlwaysOff=@('DisabledProtection','La opción configura DEP para estar desactivado.','This setting disables DEP when applied.')
+    }
+    $runtimeUnknown=Get-VSO7ConsoleTextVSO -Es 'Estado en ejecución no disponible' -En 'Runtime state unavailable'
+    $invalidEs='El valor configurado no coincide con los valores documentados para esta opción.'
+    $invalidEn='The configured value does not match the documented values for this option.'
+    $explicit=Get-VSO7ConsoleTextVSO -Es 'explícito' -En 'explicit'
+    if($Configured.ContainsKey('nx')-or$Runtime.DepPolicy-or($ConfigurationAvailable-and$Runtime.ProductType-eq1)){
+        $hasNx=$Configured.ContainsKey('nx')
+        $value=if($hasNx){[string]$Configured['nx']}else{''}
+        $observed=[string]$Runtime.DepPolicy
+        $state='Unknown'
+        $whyEs=$invalidEs;$whyEn=$invalidEn
+        if(-not$ConfigurationAvailable){
+            $state='ConfigurationUnavailable'
+            $whyEs='No se pudo leer la entrada BCD. Windows informa de la política DEP en ejecución.'
+            $whyEn='The BCD entry could not be read. Windows reports the running DEP policy.'
+        }elseif($hasNx-and$depModes.ContainsKey($value)){
+            $state,$whyEs,$whyEn=$depModes[$value]
+        }elseif(-not$hasNx){
+            if($Runtime.ProductType-eq1){
+                $state='ClientDefault'
+                $whyEs='Windows cliente usa OptIn por defecto. El estado observado puede reflejar una política heredada.'
+                $whyEn='Windows client defaults to OptIn. The observed state may reflect an inherited policy.'
+            }else{
+                $state='NotExplicit'
+                $whyEs='La entrada BCD actual no especifica una política DEP.'
+                $whyEn='The current BCD entry does not specify a DEP policy.'
+            }
+        }
+        if($depModes.ContainsKey($observed)-and$hasNx-and$depModes.ContainsKey($value)-and$value-ine$observed){
+            $state='ConfiguredDiffersFromRuntime'
+            $whyEs+=' El valor BCD y la política del Windows en ejecución son distintos.'
+            $whyEn+=' The BCD value and the running Windows policy differ.'
+        }elseif(-not$hasNx-and$state-eq'ClientDefault'-and$observed-and$observed-ine'OptIn'){
+            $state='RuntimeDiffersFromClientDefault'
+        }
+        $effective=if($depModes.ContainsKey($observed)){$observed}else{$runtimeUnknown}
+        if($observed-ieq'AlwaysOff'-and$value-ine'AlwaysOff'){
+            $whyEs+=' La política efectiva tiene DEP desactivado.'
+            $whyEn+=' The effective policy has DEP disabled.'
+        }
+        if($observed-ieq'AlwaysOn'-and$value-ine'AlwaysOn'){
+            $whyEs+=' La protección efectiva es reforzada y puede afectar a software antiguo.'
+            $whyEn+=' The effective policy enforces DEP and can affect older software.'
+        }
+        $shown=if(-not$ConfigurationAvailable){Get-VSO7ConsoleTextVSO -Es 'Entrada BCD no disponible' -En 'BCD entry unavailable'}
+               elseif($hasNx){'{0} ({1})'-f$value,$explicit}
+               elseif($Runtime.ProductType-eq1){Get-VSO7ConsoleTextVSO -Es 'Sin entrada explícita (OptIn por defecto en cliente)' -En 'No explicit entry (OptIn client default)'}
+               else{Get-VSO7ConsoleTextVSO -Es 'Sin entrada explícita' -En 'No explicit entry'}
+        $risk=if($value-ieq'AlwaysOff'-or$observed-ieq'AlwaysOff'){3}else{0}
+        $adviceEs=if($risk){'Revisar el motivo de la desactivación de DEP.'}else{'Sin acción indicada.'}
+        $adviceEn=if($risk){'Review why DEP is disabled.'}else{'No action indicated.'}
+        New-VSO7TuningFindingVSO -Risk $risk -Area 'BCD / DEP' -Item 'nx' -Configured $shown -Effective $effective -State $state -Evidence 'E1' -WhyEs $whyEs -WhyEn $whyEn -RecommendationEs $adviceEs -RecommendationEn $adviceEn
+    }
+
+    $cpuEffective=if($null-ne$Runtime.LogicalProcessors-and[uint64]$Runtime.LogicalProcessors-gt0){
+        (Get-VSO7ConsoleTextVSO -Es '{0} procesadores lógicos visibles en Windows' -En '{0} logical processors visible to Windows') -f $Runtime.LogicalProcessors
+    }else{$runtimeUnknown}
+    $memoryEffective=if($null-ne$Runtime.VisibleMemoryKiB-and[uint64]$Runtime.VisibleMemoryKiB-gt0){
+        (Get-VSO7ConsoleTextVSO -Es '{0:N0} MiB de memoria visibles en Windows' -En '{0:N0} MiB of memory visible to Windows') -f ([double]$Runtime.VisibleMemoryKiB/1024)
+    }else{$runtimeUnknown}
+    $other=@('tscsyncpolicy','numproc','truncatememory','removememory','x2apicpolicy','hypervisorlaunchtype')
+    foreach($name in (@($toggles.Keys)+$other|Sort-Object)){
+        if(-not$Configured.ContainsKey($name)){continue}
+        $value=[string]$Configured[$name]
+        $area='BCD / boot';$state='Unknown';$risk=0;$effective=$runtimeUnknown;$whyEs=$invalidEs;$whyEn=$invalidEn
+        if($toggles.ContainsKey($name)){
+            $area,$activeRisk,$activeEs,$activeEn=$toggles[$name]
+            switch -Regex ($value){
+                '^(yes|on|true|1|s[ií])$' {$risk=$activeRisk;$state='ExplicitEnabled';$whyEs=$activeEs;$whyEn=$activeEn}
+                '^(no|off|false|0)$' {$state='ExplicitDisabled';$whyEs='La opción está desactivada explícitamente.';$whyEn='The option is explicitly disabled.'}
+            }
+            if($name-eq'onecpu'){$effective=$cpuEffective}
+        }else{
+            switch($name){
+                'tscsyncpolicy' {
+                    $area='BCD / timers'
+                    if($value-ieq'Default'){$state='ExplicitDefault';$whyEs='Política predeterminada de sincronización del contador TSC.';$whyEn='Default TSC synchronization policy.'}
+                    elseif($value-in@('Legacy','Enhanced')){$state='DebugConfiguration';$risk=1;$whyEs='Selecciona una política de sincronización TSC documentada para depuración.';$whyEn='Selects a TSC synchronization policy documented for debugging.'}
+                }
+                {$_-in@('numproc','truncatememory','removememory')} {
+                    $area='BCD / resources'
+                    $effective=if($name-eq'numproc'){$cpuEffective}else{$memoryEffective}
+                    [uint64]$number=0
+                    $valid=if($value-match'^0[xX]([0-9a-fA-F]+)$'){
+                        [uint64]::TryParse($Matches[1],[Globalization.NumberStyles]::AllowHexSpecifier,[Globalization.CultureInfo]::InvariantCulture,[ref]$number)
+                    }else{[uint64]::TryParse($value,[ref]$number)}
+                    if($valid-and$number-gt0){
+                        $state='ResourceLimit';$risk=1
+                        switch($name){
+                            'numproc' {$whyEs='Solicita usar como máximo {0} procesadores.'-f$number;$whyEn='Requests using at most {0} processors.'-f$number}
+                            'truncatememory' {$whyEs='Solicita ignorar la memoria desde la dirección física {0} bytes.'-f$number;$whyEn='Requests ignoring memory at or above physical address {0} bytes.'-f$number}
+                            'removememory' {$whyEs='Solicita restar {0} MB a la memoria disponible.'-f$number;$whyEn='Requests removing {0} MB from available memory.'-f$number}
+                        }
+                    }elseif($valid-and$name-eq'removememory'){
+                        $state='ExplicitNoReduction';$whyEs='La reducción de memoria solicitada es de 0 MB.';$whyEn='The requested memory reduction is 0 MB.'
+                    }
+                }
+                'x2apicpolicy' {
+                    $area='BCD / devices'
+                    if($value-ieq'Default'){$state='ExplicitDefault';$whyEs='Windows usa el modo APIC ampliado cuando está disponible.';$whyEn='Windows uses extended APIC mode when available.'}
+                    elseif($value-in@('Enable','Enabled','Disable','Disabled')){$state='ExplicitPolicy';$whyEs='Configura el uso del modo APIC ampliado si la plataforma lo admite.';$whyEn='Configures use of extended APIC mode if the platform supports it.'}
+                }
+                'hypervisorlaunchtype' {
+                    $area='BCD / virtualization'
+                    if($Runtime.HypervisorPresent-is[bool]){
+                        $effective=if($Runtime.HypervisorPresent){Get-VSO7ConsoleTextVSO -Es 'Windows detecta un hipervisor activo' -En 'Windows reports a hypervisor present'}
+                                   else{Get-VSO7ConsoleTextVSO -Es 'Windows no detecta un hipervisor activo' -En 'Windows reports no hypervisor present'}
+                    }
+                    if($value-ieq'Auto'){$state='AutomaticLaunch';$whyEs='Permite el arranque automático del hipervisor cuando corresponde.';$whyEn='Allows automatic hypervisor launch when applicable.'}
+                    elseif($value-ieq'Off'){$state='HypervisorLaunchDisabled';$risk=2;$whyEs='Solicita impedir el arranque del hipervisor de Windows; puede afectar a Hyper-V y VBS.';$whyEn='Requests blocking Windows hypervisor launch, which can affect Hyper-V and VBS.'}
+                }
+            }
+        }
+        New-VSO7TuningFindingVSO -Risk $risk -Area $area -Item $name -Configured ('{0} ({1})'-f$value,$explicit) -Effective $effective -State $state -Evidence 'E1' -WhyEs $whyEs -WhyEn $whyEn -RecommendationEs 'Sin cambios sugeridos por este diagnóstico.' -RecommendationEn 'No change suggested by this diagnostic.'
+    }
+}
+
 function Get-VSO7TuningSanityFindingsVSO {
 
     $script:VSO7SanityScanIncomplete=$false
     $findings=@()
 
     # ---- BCD -----------------------------------------------------------------------------
+    $bcd=@{}
+    $bcdReadable=$true
     try{
-
         $bcdLines=@(Invoke-NativeCommandVSO -FilePath 'bcdedit.exe' -Arguments @('/enum','{current}') -CaptureOutput)
-        $bcd=@{}
-        foreach($line in $bcdLines){
-            $t=[string]$line;
-            if($t-match'^\s*([A-Za-z][A-Za-z0-9]*)\s+(.+)$'){
-                $bcd[$Matches[1].ToLowerInvariant()]=$Matches[2].Trim()
-            }
-        }
-        foreach($name in @('useplatformclock','useplatformtick')){
-            if($bcd.ContainsKey($name)){
-                $findings+=New-VSO7TuningFindingVSO -Risk 3 -Area 'BCD / timers' -Item $name -Configured ([string]$bcd[$name]) -Effective 'Unknown' -State 'DebugOverride' -Evidence 'E1' -Maturity 'Rejected' -WhyEs 'Microsoft documenta este ajuste en el contexto de opciones BCD de depuracion. VSO7 no lo trata como optimizacion gaming universal.' -WhyEn 'Microsoft documents this setting in the context of BCD debugging options. VSO7 does not treat it as a universal gaming optimization.' -RecommendationEs 'Restaurar el comportamiento por defecto solo tras confirmar por que se creo el override.' -RecommendationEn 'Restore default behavior only after confirming why the override was created.'
-            }
-        }
-        if($bcd.ContainsKey('disabledynamictick')){
-            $findings+=New-VSO7TuningFindingVSO -Risk 2 -Area 'BCD / timers' -Item 'disabledynamictick' -Configured ([string]$bcd['disabledynamictick']) -Effective 'Unknown' -State 'DebugOverride' -Evidence 'E1' -Maturity 'Rejected' -WhyEs 'Microsoft documenta disabledynamictick como una opcion que solo debe usarse para depuracion. VSO7 no la ofrece como optimizacion de latencia o FPS.' -WhyEn 'Microsoft documents disabledynamictick as an option that should only be used for debugging. VSO7 does not offer it as a latency or FPS optimization.' -RecommendationEs 'Revisar por que existe el override; no conservarlo por una promesa generica de rendimiento.' -RecommendationEn 'Review why the override exists; do not keep it based on a generic performance claim.'
-        }
-        foreach($name in @('tscsyncpolicy','nx','debug','bootdebug','onecpu','numproc','truncatememory','removememory','usefirmwarepcisettings','x2apicpolicy')){
-            if($bcd.ContainsKey($name)){
-                $risk=2;
-                if($name-in@('nx','debug','bootdebug','truncatememory','removememory','onecpu','numproc')){
-                    $risk=4
-                };
-                $findings+=New-VSO7TuningFindingVSO -Risk $risk -Area 'BCD / boot' -Item $name -Configured ([string]$bcd[$name]) -Effective 'Boot configuration override' -State 'Configured' -Evidence 'E1' -Maturity 'Diagnostic' -WhyEs 'VSO7 detecto una opcion BCD explicita fuera de la configuracion normal que puede afectar arranque, seguridad o recursos disponibles.' -WhyEn 'VSO7 found an explicit BCD option outside normal defaults that can affect boot, security, or available resources.'
-            }
-        }
-
+        $bcd=ConvertFrom-VSO7BcdDiagnosticLinesVSO -Lines $bcdLines
     }catch{
-        $findings+=New-VSO7TuningFindingVSO -Risk 1 -Area 'BCD' -Item 'Lectura BCD' -Configured '<no disponible>' -Effective 'Unknown' -State 'Unknown' -Evidence 'E1' -WhyEs ('No se pudo leer BCD: {0}'-f$_.Exception.Message) -WhyEn ('BCD could not be read: {0}'-f$_.Exception.Message)
+        $bcdReadable=$false
+        $script:VSO7SanityScanIncomplete=$true
+        $unavailable=Get-VSO7ConsoleTextVSO -Es 'No disponible' -En 'Unavailable'
+        $findings+=New-VSO7TuningFindingVSO -Risk 0 -Area 'BCD' -Item 'Lectura BCD' -Configured $unavailable -Effective $unavailable -State 'Unknown' -Evidence 'E1' -WhyEs ('No se pudo leer BCD: {0}'-f$_.Exception.Message) -WhyEn ('BCD could not be read: {0}'-f$_.Exception.Message) -RecommendationEs 'Sin cambios sugeridos por este diagnóstico.' -RecommendationEn 'No change suggested by this diagnostic.'
     }
+    $findings+=@(Get-VSO7BcdDiagnosticFindingsVSO -Configured $bcd -Runtime (Get-VSO7BcdRuntimeObservationsVSO) -ConfigurationAvailable:$bcdReadable)
 
     # ---- MMCSS / Multimedia SystemProfile ------------------------------------------------
     try{
@@ -40442,7 +40715,9 @@ function Show-VSO7AdvancedTuningDiagnostics {
 
             $risk=[int]$f.Risk;
             $label=Get-RiskNameVSO -Risk $risk
-            Write-VSOHost ('[{0}] [{1}] {2} / {3}'-f$i,$label,$f.Area,$f.Item) -ForegroundColor (Get-RiskColorVSO -Risk $risk)
+            $area=Convert-VSO7GuiTuningAreaR52VSO -Area $f.Area
+            $item=Convert-VSO7GuiTuningItemR52VSO -Item $f.Item
+            Write-VSOHost ('[{0}] [{1}] {2} / {3}'-f$i,$label,$area,$item) -ForegroundColor (Get-RiskColorVSO -Risk $risk)
             Write-VSOHost ($(if($isEn){
                 '    Configured: '
             }else{

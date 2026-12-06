@@ -31,14 +31,14 @@ The normal launcher opens Windows Terminal when available and falls back to Wind
 Paste this single line into PowerShell from the folder where you want to extract VSO7. It downloads the ZIP to the temporary folder, extracts it into `.\VSO7`, and removes the temporary ZIP.
 
 ```powershell
-$zip = "$env:TEMP\VSO7-1.2.6.zip"; Invoke-WebRequest -Uri 'https://github.com/saturnus25/VSO/releases/download/v1.2.6/VSO7-1.2.6.zip' -OutFile $zip -UseBasicParsing -ErrorAction Stop; Expand-Archive -LiteralPath $zip -DestinationPath '.\VSO7' -Force -ErrorAction Stop; Remove-Item -LiteralPath $zip
+$zip = "$env:TEMP\VSO7-1.2.7.zip"; Invoke-WebRequest -Uri 'https://github.com/saturnus25/VSO/releases/download/v1.2.7/VSO7-1.2.7.zip' -OutFile $zip -UseBasicParsing -ErrorAction Stop; Expand-Archive -LiteralPath $zip -DestinationPath '.\VSO7' -Force -ErrorAction Stop; Remove-Item -LiteralPath $zip
 ```
 
 Open the extracted `VSO7` folder inside that directory and run `START VSO7.bat`.
 
 ### Install with PowerShell
 
-VSO7 1.2.6 requires version **1.0.3 or later** of the [VSO PowerShell module](https://github.com/saturnus25/VSO-PowerShell-Module). Install and start VSO7 with PSResourceGet.
+VSO7 1.2.7 requires version **1.0.3 or later** of the [VSO PowerShell module](https://github.com/saturnus25/VSO-PowerShell-Module). Install and start VSO7 with PSResourceGet.
 
 ```powershell
 Install-PSResource VSO
@@ -55,10 +55,10 @@ On Windows PowerShell 5.1 with PowerShellGet, use `Install-Module VSO` in place 
 
 ### Verify the ZIP
 
-Compare the SHA-256 of your download with the matching `.zip.sha256` file on the [release page](https://github.com/saturnus25/VSO/releases/latest). For example, run this from your download folder for VSO7 1.2.6.
+Compare the SHA-256 of your download with the matching `.zip.sha256` file on the [release page](https://github.com/saturnus25/VSO/releases/latest). For example, run this from your download folder for VSO7 1.2.7.
 
 ```powershell
-Get-FileHash -LiteralPath '.\VSO7-1.2.6.zip' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\VSO7-1.2.7.zip' -Algorithm SHA256
 ```
 
 The extracted folder also contains `SHA256SUMS.txt` for the individual files.
@@ -97,6 +97,7 @@ VSO7 still checks required components, pending restarts, and Recovery prerequisi
 > Review the selection and its risk levels before applying changes. Recovery records supported changes and requires a restore point where applicable. Some operations, including app removal and explicitly marked special changes, may require manual recovery.
 
 - **Shared targets.** Recovery preserves the original backup and links later changes to it. Restore the newer operation first if Recovery reports a dependency. Use VSO7 1.2.6 or later to restore sessions containing this history.
+- **Scheduled tasks.** Use VSO7 1.2.7 or later to restore sessions created by the 1.2.7 native engine.
 - **Pending restart.** VSO7 reports the Windows signal it detected. An empty file-rename queue alone does not count as a pending restart.
 - **Existing Recovery records.** If native Recovery already owns a Game Mode change, VSO7 preserves the original rollback record. Conflicting or ambiguous ownership blocks the change.
 - **Automatic app removal.** The editable plan can suggest detected Appx packages marked safe and selected by default. WinGet entries and special removals stay in manual mode. For a combined plan, selected tweaks finish successfully before app removal begins.
